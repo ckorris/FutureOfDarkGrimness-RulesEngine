@@ -47,8 +47,13 @@ namespace FDG.Stages
             // #100 #14b: AP-side attacker-bonus markers on the defender — persistent (Piercing Target)
             // counted, spendable (Piercing Tag/Spotter) claimed via a prompt to the attacking player
             // "before rolling to block". A positive net RAISES the defender's threshold.
-            int markerNet = await TargetMarkerSpend.ConsumeNet(GameContext,
-                metaData.AttackingUnit.PlayerID(), metaData.DefendingUnit.GetValue(), ERollKind.Save);
+            // #465: an attack that scored no hits has nothing to block, so the prompt is skipped and the
+            // markers stay on the target for a later attack (spending them here would only waste them).
+            bool anyHits = rollToHitResults.SuccessfulHitList.Any(h => h.HitCount > 0);
+            int markerNet = anyHits
+                ? await TargetMarkerSpend.ConsumeNet(GameContext,
+                    metaData.AttackingUnit.PlayerID(), metaData.DefendingUnit.GetValue(), ERollKind.Save)
+                : 0;
 
             int baseDefenseWithAP = baseDefense + ap - coverBonus - rollToHitResults.SaveModifier
                 - grantedDefense + markerNet;

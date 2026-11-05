@@ -234,6 +234,60 @@ namespace FDG.Tests
                 "Two persistent AP markers must raise the save threshold by exactly 2.");
         }
 
+        // #465 (2026-11-04 game, replay step #285): a fatigued melee attack scored 0 hits and the attacker was
+        // still asked how many Piercing Spotter markers to spend. With nothing to block there is nothing to buy.
+        [Test]
+        public async Task SaveStage_ZeroHits_DoesNotOfferSpendableMarkers_AndKeepsThem()
+        {
+            var store = GameDataStore.GameDataStoreBuilder.GetDefault();
+            var ctx = new TestGameContext(store, new FixedDiceRoller(4),
+                playerRequester: new ThrowingRequester());
+            DataBinding<UnitData> attacker = MakeUnit(store, "A", 1);
+            DataBinding<UnitData> defender = MakeUnit(store, "D", 1);
+            defender.GetValue().Tokens.AddToken(new Token(TokenType.SpendableApBonus, 1,
+                new TokenClearTrigger.ManualOnly()));
+
+            var stage = new DetermineSaveRollsNeededStage<ICombatMetadata>(ctx, new NoOpLayer<ICombatMetadata>());
+            stage.NextStage.Bind("done");
+            var weapon = new Weapon("Test", rangeInches: 48f, attacks: 1, armorPenetration: 0);
+            var metadata = new CombatMetadata(ctx, attacker, defender, weapon, weaponCount: 1,
+                attackerMoved: false, isMelee: true, isCharging: true);
+            metadata.AddResult(new RollToHitResults(new List<SuccessfulHitInfo>(), new List<FailedHitInfo>()));
+            metadata.AddResult(new CoverCheckResults(0));
+
+            await stage.Enter(metadata); // ThrowingRequester fails the test if the spend prompt is sent
+
+            Assert.That(defender.GetValue().Tokens.GetTokenCount(TokenType.SpendableApBonus), Is.EqualTo(1),
+                "The unspent marker must stay on the target for a later attack.");
+        }
+
+        [Test]
+        public async Task SaveStage_WithHits_StillOffersSpendableMarkers()
+        {
+            var store = GameDataStore.GameDataStoreBuilder.GetDefault();
+            var requester = new ScriptedSelectionRequester(pickIndex: 0); // spend-all
+            var ctx = new TestGameContext(store, new FixedDiceRoller(4), playerRequester: requester);
+            DataBinding<UnitData> attacker = MakeUnit(store, "A", 1);
+            DataBinding<UnitData> defender = MakeUnit(store, "D", 1);
+            defender.GetValue().Tokens.AddToken(new Token(TokenType.SpendableApBonus, 1,
+                new TokenClearTrigger.ManualOnly()));
+
+            var stage = new DetermineSaveRollsNeededStage<ICombatMetadata>(ctx, new NoOpLayer<ICombatMetadata>());
+            stage.NextStage.Bind("done");
+            var weapon = new Weapon("Test", rangeInches: 48f, attacks: 1, armorPenetration: 0);
+            var metadata = new CombatMetadata(ctx, attacker, defender, weapon, weaponCount: 1,
+                attackerMoved: false, isMelee: false, isCharging: false);
+            metadata.AddResult(new RollToHitResults(
+                new List<SuccessfulHitInfo> { new(new DiceResults(new float[] { 0f, 0f, 0f, 0f, 1f, 1f }), 0) },
+                new List<FailedHitInfo>()));
+            metadata.AddResult(new CoverCheckResults(0));
+
+            await stage.Enter(metadata);
+
+            Assert.That(requester.SeenOptions, Is.Not.Empty, "With hits to block, the spend prompt must still be sent.");
+            Assert.That(defender.GetValue().Tokens.GetTokenCount(TokenType.SpendableApBonus), Is.EqualTo(0));
+        }
+
         // --- Helpers ---
 
         private static PlayerID NewPlayer() => new(Guid.NewGuid());
@@ -295,7 +349,7 @@ namespace FDG.Tests
             var metadata = new CombatMetadata(ctx, attacker, defender, weapon, weaponCount: 1,
                 attackerMoved: false, isMelee: false, isCharging: false);
             var hits = new RollToHitResults(
-                new List<SuccessfulHitInfo> { new(new DiceResults(new float[6]), 0) },
+                new List<SuccessfulHitInfo> { new(new DiceResults(new float[] { 0f, 0f, 0f, 0f, 0f, 1f }), 0) }, // one hit (per-face histogram)
                 new List<FailedHitInfo>());
             metadata.AddResult(hits);
             metadata.AddResult(new CoverCheckResults(0)); // no cover

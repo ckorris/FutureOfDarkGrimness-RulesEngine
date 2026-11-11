@@ -61,14 +61,42 @@ namespace FDG.Tests
                 Assert.That(edges.Count, Is.GreaterThanOrEqualTo(families),
                     $"{unit.Name}: every intent family the generator emits has an edge");
                 // Budget: the generator's diversity rule may exceed the budget by at most one per
-                // family (round 0 always completes); the Hold Shoot/Pass twin adds one more.
-                Assert.That(edges.Count, Is.LessThanOrEqualTo(Math.Max(options.CandidateBudget, families) + 1),
+                // family (round 0 always completes). A Hold is one edge (#473 - no Shoot/Pass twin).
+                Assert.That(edges.Count, Is.LessThanOrEqualTo(Math.Max(options.CandidateBudget, families)),
                     $"{unit.Name}: edge count within the ranking budget");
                 var intents = edges.Where(e => e.Prescription.Macro != null).Select(e => e.Prescription.Macro!.Intent).Distinct();
                 Assert.That(intents, Is.EquivalentTo(candidates.Select(c => c.Intent).Distinct()),
                     $"{unit.Name}: the edge set carries exactly the generator's families");
                 for (int i = 1; i < edges.Count; i++)
                     Assert.That(edges[i].Prior, Is.LessThanOrEqualTo(edges[i - 1].Prior + 1e-6f), "prior order");
+            }
+        }
+
+        // --- #473: a Hold is one edge - Shoot with a target, Pass without -----------------------------
+
+        /// <summary>
+        /// #473 (2026-11-10 game, replay step 107): a Hold used to be two edges, Shoot and a Pass twin at the
+        /// same score. A unit with a target could be prescribed the twin - the search out-visited it 27 to 21 -
+        /// and passed with a loaded gun; and the pair filled both of a unit's opened edges, so no move was
+        /// simulated for it. One edge now: Shoot when a model has a target in range and sight, Pass when none has.
+        /// </summary>
+        [TestCase(20f, ChooseActionStage.SHOOT_CHOICE_NAME, TestName = "HoldIsOneEdge_Shoot_WhenATargetIsInRange")]
+        [TestCase(30f, ChooseActionStage.PASS_CHOICE_NAME, TestName = "HoldIsOneEdge_Pass_WhenNothingIsInRange")]
+        [CancelAfter(180_000)]
+        public async Task ActionSpace_HoldIsOneEdge(float gapInches, string expectedAction)
+        {
+            // 24" rifles: every squad has a target across a 20" gap, none across 30".
+            string start = Fixture.Snapshot(unitsPerSide: 3, gapInches: gapInches);
+            SearchOptions options = Options();
+            SearchTree tree = await SearchTree.FromSnapshotAsync(start, options,
+                new TacticianActionSpace(options), new TerminalOnlyEvaluator());
+
+            foreach (UnitBranch unit in tree.UnitsOf(tree.Root))
+            {
+                List<SearchEdge> holds = tree.EdgesOf(tree.Root, unit)
+                    .Where(e => e.Prescription.Macro?.Intent == EMacroIntent.Hold).ToList();
+                Assert.That(holds.Count, Is.EqualTo(1), $"{unit.Name}: exactly one Hold edge");
+                Assert.That(holds[0].Prescription.Action, Is.EqualTo(expectedAction), $"{unit.Name}: {holds[0].Label}");
             }
         }
 

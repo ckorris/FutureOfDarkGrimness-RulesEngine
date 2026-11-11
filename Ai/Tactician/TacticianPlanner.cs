@@ -115,6 +115,11 @@ namespace FDG.Ai.Tactician
         // Enemy bases stay out of the approximation (#363). Cached like _terrainSnapshot.
         private readonly bool _seeThroughFriendlyUnits;
         private List<ITerrain>? _sightSnapshot;
+        // #473: the shoot stage's own sight blockers (terrain + every other unit's bases), per enemy, for the
+        // per-model "anything to shoot from here" check (AnyModelCanFireAt). Built lazily, once per activation.
+        private LineOfSightUtilities.ModelBlockerSet? _fireBlockerSet;
+        private readonly Dictionary<DataReference, List<ITerrain>> _fireBlockers = new();
+        private bool? _activeHasFireableTarget;
         // #365: total enemy melee threat to the active unit. Endpoint-independent (it asks how
         // hard they hit, not from where), so it is an activation-level constant, not per candidate.
         private float? _meleeThreatTotal;
@@ -301,6 +306,9 @@ namespace FDG.Ai.Tactician
             _advanceLanes = null;
             _terrainSnapshot = null;
             _sightSnapshot = null;
+            _fireBlockerSet = null;
+            _fireBlockers.Clear();
+            _activeHasFireableTarget = null;
             _meleeThreatTotal = null;
         }
 
@@ -1900,6 +1908,68 @@ namespace FDG.Ai.Tactician
         private bool CanShootAfter(MacroAction candidate) =>
             candidate.ActionType == EActionType.Hold
             || (candidate.ActionType == EActionType.Advance && ActiveShootsAfterMoving());
+
+        /// <summary>
+        /// #473: can any living model of the active unit hit <paramref name="enemyBinding"/> with a ranged weapon
+        /// from where it stands, unmoved? The shoot stage's own per-model test
+        /// (<see cref="ShotEligibility.CanHitAny(Position, IBaseShape, Float2, IReadOnlyList{IModel}, IReadOnlyList{ITerrain}, float, bool?[])"/>):
+        /// base-to-base range with the range rules folded in, and a sight line per model against terrain plus
+        /// every other unit's bases. It is the Choose Action gate's answer bar the target-restriction rules
+        /// (resolve-first, closest-target, Quick Shot marks), which need the game context and only remove targets.
+        /// </summary>
+        private bool AnyModelCanFireAt(DataBinding<UnitData> enemyBinding)
+        {
+            UnitData self = _activeUnit!.GetValue();
+            UnitData enemy = enemyBinding.GetValue();
+
+            if (!_fireBlockers.TryGetValue(enemyBinding.Reference, out List<ITerrain>? blockers))
+            {
+                _fireBlockerSet ??= LineOfSightUtilities.BuildModelBlockerSet(_tableState, self, _seeThroughFriendlyUnits);
+                blockers = TerrainSnapshot().Concat(_fireBlockerSet.Excluding(enemy)).ToList();
+                _fireBlockers[enemyBinding.Reference] = blockers;
+            }
+
+            foreach (DataBinding<ModelData> modelBinding in _activeUnit.ModelBindings())
+            {
+                ModelData model = modelBinding.GetValue();
+                if (!model.GetIsAlive()) continue;
+
+                bool?[]? sight = null;
+                foreach (Weapon weapon in model.Weapons)
+                {
+                    if (weapon.RangeInches <= 0f) continue;
+                    float range = RangeRuleQueries.EffectiveRange(self, weapon, enemy, _evaluator);
+                    if (range <= 0f) continue;
+                    bool ignoresSight = SightRuleQueries.IgnoresTerrain(self, weapon, _evaluator, attackerMoved: false);
+                    sight ??= new bool?[enemy.Models.Count];
+                    if (ShotEligibility.CanHitAny(model.PositionBinding.GetValue(), model.BaseShape, model.Facing,
+                            enemy.Models, ignoresSight ? null : blockers, range, sight))
+                        return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// #473: does the active unit have anything to shoot from where it stands, unmoved? The search's action
+        /// space asks before it offers a Hold as Shoot (<see cref="Search.TacticianActionSpace"/>).
+        /// </summary>
+        internal bool ActiveHasFireableTarget()
+        {
+            if (_activeHasFireableTarget is bool known) return known;
+            bool any = false;
+            if (_activeUnit != null && _activeUnit.GetValue().GetRangedWeapons().Count > 0)
+            {
+                foreach (DataBinding<UnitData> enemyBinding in EnemyBindings(_activeUnit.GetValue().PlayerID))
+                {
+                    if (!AnyModelCanFireAt(enemyBinding)) continue;
+                    any = true;
+                    break;
+                }
+            }
+            _activeHasFireableTarget = any;
+            return any;
+        }
 
         private bool ActiveShootsAfterMoving() =>
             _activeShootsAfterMoving ??= ActionRestrictionQueries.ShootingAfterMovingForbiddenBy(

@@ -24,16 +24,22 @@ namespace FDG.Stages
     /// </list>
     /// The roll stages fold the returned net with their own sign conventions: the hit stage lowers
     /// <c>HitRollNeeded</c> by it, the save stage raises the defender's threshold by it.
+    /// <para>#470: the spendable kinds are decided once per ATTACK, not per weapon - the bonus is "on their
+    /// weapons". With a <see cref="MarkerSpendLedger"/> (every weapon attack built by a
+    /// <see cref="ICombatActionContext"/>) the first weapon group asks and records the answer, and the later
+    /// groups against the same defender fold the same bonus without asking or removing anything.</para>
     /// </summary>
     public static class TargetMarkerSpend
     {
         /// <summary>
         /// Net attacker bonus from the defender's markers for <paramref name="roll"/>
         /// (<see cref="ERollKind.Hit"/> or <see cref="ERollKind.Save"/>): persistent count plus
-        /// whatever spendable markers the attacking player chooses to remove now.
+        /// whatever spendable markers the attacking player chooses to remove now - or, when
+        /// <paramref name="attackLedger"/> shows this attack already chose for this defender (#470), what
+        /// that choice bought.
         /// </summary>
         public static async Task<int> ConsumeNet(IGameContext gameContext, PlayerID attackingPlayer,
-            IUnit defender, ERollKind roll)
+            IUnit defender, ERollKind roll, MarkerSpendLedger? attackLedger = null)
         {
             (TokenType persistent, TokenType spendable, TokenType singleSpend, string bonusText) = roll switch
             {
@@ -47,6 +53,16 @@ namespace FDG.Stages
 
             int net = defender.Tokens.GetTokenCount(persistent);
 
+            // #470: an earlier weapon of this attack already removed markers from this target; their bonus
+            // covers this weapon too.
+            if (attackLedger != null && attackLedger.TryGetClaimed(defender.ID, roll, out int alreadyClaimed))
+            {
+                if (alreadyClaimed > 0)
+                    gameContext.Log($"Markers removed from {defender.Name} earlier in this attack: {bonusText} x{alreadyClaimed}.");
+                return net + alreadyClaimed;
+            }
+
+            int claimed = 0;
             int available = defender.Tokens.GetTokenCount(spendable);
             if (available > 0)
             {
@@ -57,7 +73,7 @@ namespace FDG.Stages
                     gameContext.Log($"Spent {spent} marker(s) on {defender.Name}: {bonusText} x{spent}.");
                 }
 
-                net += spent;
+                claimed += spent;
             }
 
             // #434: 3.6 Tag tokens - "may remove ONE token from their target" per attack, for +1.
@@ -66,10 +82,11 @@ namespace FDG.Stages
             {
                 defender.Tokens.RemoveTokens(singleSpend, 1);
                 gameContext.Log($"Removed a Tag token from {defender.Name}: {bonusText}.");
-                net += 1;
+                claimed += 1;
             }
 
-            return net;
+            attackLedger?.RecordClaimed(defender.ID, roll, claimed);
+            return net + claimed;
         }
 
         private static async Task<bool> AskSpendOne(IGameContext gameContext, PlayerID attackingPlayer,

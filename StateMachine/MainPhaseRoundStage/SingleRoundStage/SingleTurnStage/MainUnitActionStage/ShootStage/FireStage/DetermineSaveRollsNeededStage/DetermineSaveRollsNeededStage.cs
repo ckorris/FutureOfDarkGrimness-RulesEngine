@@ -52,7 +52,8 @@ namespace FDG.Stages
             bool anyHits = rollToHitResults.SuccessfulHitList.Any(h => h.HitCount > 0);
             int markerNet = anyHits
                 ? await TargetMarkerSpend.ConsumeNet(GameContext,
-                    metaData.AttackingUnit.PlayerID(), metaData.DefendingUnit.GetValue(), ERollKind.Save)
+                    metaData.AttackingUnit.PlayerID(), metaData.DefendingUnit.GetValue(), ERollKind.Save,
+                    metaData.MarkerSpends)
                 : 0;
 
             int baseDefenseWithAP = baseDefense + ap - coverBonus - rollToHitResults.SaveModifier

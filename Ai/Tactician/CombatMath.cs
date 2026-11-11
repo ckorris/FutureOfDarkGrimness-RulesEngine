@@ -985,9 +985,9 @@ namespace FDG.Ai.Tactician
         }
 
         // #442: TargetMarkerSpend.ConsumeNet's total for one attack, as the AI answers its prompts (spend every Spotter
-        // marker, remove one Tag token): persistent + spendable + one single-spend. Read-only. Approximation: the engine
-        // spends spendable markers on the FIRST volley that rolls, this gives them to each volley of a multi-weapon
-        // attack (the Tactician places no markers itself; they reach it only from an opponent's Spotters).
+        // marker, remove one Tag token): persistent + spendable + one single-spend. Read-only. Exact for a multi-weapon
+        // attack since #470: the engine decides once per attack (MarkerSpendLedger) and every volley against that
+        // target folds the same bonus, which is what giving it to each volley here models.
         private static int MarkerNet(UnitData defender, ERollKind roll)
         {
             (TokenType persistent, TokenType spendable, TokenType singleSpend) = roll == ERollKind.Hit

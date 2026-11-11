@@ -664,6 +664,96 @@ namespace FDG.Tests
         }
 
         // The AI resolver never cancels a placement.
+        // #466: Dangerous terrain is legal to stand in, so the placer used to drop a block straight into it
+        // (BlockPenalty knew only Impassible). The piece here sits on the solo bot's natural first lane
+        // (left edge, mid-depth), so only the avoidance explains a block that ends up clear of it.
+        [Test]
+        public async Task Deployment_AvoidsDangerousTerrain()
+        {
+            var store = GameDataStore.GameDataStoreBuilder.GetDefault();
+            var selfPlayer = new PlayerID(System.Guid.NewGuid());
+            var mire = new TerrainData(ETerrainType.Difficult | ETerrainType.Dangerous,
+                new RectangularZone(0f, 14f, 0f, 12f));
+            store.Create(mire);
+            List<DataBinding<ModelData>> placing = MakeUnit(store, selfPlayer, 10);
+
+            var resolver = new AiPlaceObjectsResolver<ModelData>(new TableState(store));
+            var zone = new RectangularZone(0f, GameWideConstants.DEFAULT_TABLE_WIDTH_INCHES, 0f, 12f);
+            var request = new PlaceObjectsRequest<ModelData>(selfPlayer, "Place Unit Models", zone, placing);
+
+            List<PlacedObjectEntry<ModelData>> result = Unwrap(await resolver.Resolve(request));
+
+            Assert.That(result, Has.Count.EqualTo(10));
+            Assert.That(DangerousBases(mire, result), Is.EqualTo(0), "no base deployed in Dangerous terrain");
+            foreach (var e in result)
+                Assert.That(PlacementUtilities.IsBaseWithinZone(e.Position, 0.5f, zone), Is.True,
+                    "avoiding the piece must not push a base out of the zone");
+        }
+
+        // #466: "unless there is no legal alternative" - a zone wholly inside a Dangerous piece still gets
+        // a legal, intact, in-zone block. Dangerous is a preference among legal spots, never a legality
+        // term, so it cannot trade a legal spot in the mire for an illegal one outside it.
+        [Test]
+        public async Task Deployment_InAZoneThatIsAllDangerous_StillPlacesLegally()
+        {
+            var store = GameDataStore.GameDataStoreBuilder.GetDefault();
+            var selfPlayer = new PlayerID(System.Guid.NewGuid());
+            store.Create(new TerrainData(ETerrainType.Dangerous,
+                new RectangularZone(0f, GameWideConstants.DEFAULT_TABLE_WIDTH_INCHES, 0f, 12f)));
+            List<DataBinding<ModelData>> placing = MakeUnit(store, selfPlayer, 10);
+
+            var resolver = new AiPlaceObjectsResolver<ModelData>(new TableState(store));
+            var zone = new RectangularZone(0f, GameWideConstants.DEFAULT_TABLE_WIDTH_INCHES, 0f, 12f);
+            var request = new PlaceObjectsRequest<ModelData>(selfPlayer, "Place Unit Models", zone, placing);
+
+            List<PlacedObjectEntry<ModelData>> result = Unwrap(await resolver.Resolve(request));
+
+            Assert.That(result, Has.Count.EqualTo(10));
+            foreach (var e in result)
+                Assert.That(PlacementUtilities.IsBaseWithinZone(e.Position, 0.5f, zone), Is.True,
+                    $"base out of the zone at ({e.Position.x:F1},{e.Position.z:F1})");
+        }
+
+        // #466: when every legal spot touches the piece, the block with the FEWEST bases in it wins. The
+        // 1.8"-deep clear strip along the forward edge holds one rank of a two-rank block, not both.
+        [Test]
+        public async Task Deployment_WithNoClearSpot_PutsTheFewestBasesInDangerousTerrain()
+        {
+            var store = GameDataStore.GameDataStoreBuilder.GetDefault();
+            var selfPlayer = new PlayerID(System.Guid.NewGuid());
+            var mire = new TerrainData(ETerrainType.Dangerous,
+                new RectangularZone(0f, GameWideConstants.DEFAULT_TABLE_WIDTH_INCHES, 0f, 10.2f));
+            store.Create(mire);
+            List<DataBinding<ModelData>> placing = MakeUnit(store, selfPlayer, 4);
+
+            var resolver = new AiPlaceObjectsResolver<ModelData>(new TableState(store));
+            var zone = new RectangularZone(0f, GameWideConstants.DEFAULT_TABLE_WIDTH_INCHES, 0f, 12f);
+            var request = new PlaceObjectsRequest<ModelData>(selfPlayer, "Place Unit Models", zone, placing);
+
+            List<PlacedObjectEntry<ModelData>> result = Unwrap(await resolver.Resolve(request));
+
+            // 4 models = a 2x2 block, 1.1" pitch: the front rank fits the clear strip, the rear cannot.
+            Assert.That(DangerousBases(mire, result), Is.EqualTo(2),
+                "the block hugs the clear strip instead of sitting mid-mire with all four bases in");
+        }
+
+        private static List<DataBinding<ModelData>> MakeUnit(GameDataStore store, PlayerID player, int count)
+        {
+            var placing = new List<DataBinding<ModelData>>();
+            for (int i = 0; i < count; i++)
+            {
+                var m = new ModelData(0.5f, new List<Weapon>(), new Position(0f, 0f), store);
+                placing.Add(store.GetDataBinding<ModelData>(store.Create(m)));
+            }
+            store.Create(new UnitData(player, "Waders", 4, 4, placing));
+            return placing;
+        }
+
+        private static int DangerousBases(ITerrain piece, List<PlacedObjectEntry<ModelData>> placed) =>
+            placed.Count(e => SweptBaseGeometry.DoesSweptBaseIntersectZone(piece.Shape,
+                new Float2(e.Position.x, e.Position.z), new Float2(e.Position.x, e.Position.z),
+                e.Binding.GetValue().BaseShape, e.Facing ?? new Float2(0f, 1f)));
+
         private static List<PlacedObjectEntry<ModelData>> Unwrap(
             CancellableResult<List<PlacedObjectEntry<ModelData>>> result)
         {

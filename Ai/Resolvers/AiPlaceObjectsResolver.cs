@@ -34,6 +34,12 @@ namespace FDG.Ai.Resolvers
         //Snapshot of impassible terrain for the current Resolve call; models can't be placed overlapping it.
         private IReadOnlyList<ITerrain> _impassibleTerrain = System.Array.Empty<ITerrain>();
 
+        // #466: Dangerous terrain for the current Resolve call. Standing in it is LEGAL, so it never enters
+        // BlockPenalty; it is a preference the block search applies among legal centres (a unit that starts
+        // its activation with a base in a Dangerous piece tests before it does anything, #446). Empty when
+        // the placing unit ignores it (Flying / Aircraft).
+        private IReadOnlyList<ITerrain> _dangerousTerrain = System.Array.Empty<ITerrain>();
+
         // #197 P22: the request being resolved, so BlockPenalty can judge enemy distance through
         // PlacementDistanceRules (flat min-distance + Repel keep-out discs + Beacon waivers) instead of
         // re-implementing the combination logic here.
@@ -91,6 +97,12 @@ namespace FDG.Ai.Resolvers
             _impassibleTerrain = _tableState.Terrain.Objects
                 .Where(t => t.TerrainType.HasFlag(ETerrainType.Impassible))
                 .ToList();
+
+            _dangerousTerrain = SnapshotDangerousTerrain(request);
+            // #466: never advance INTO a Dangerous piece - a shift may not leave more bases in one than
+            // standing still does (it may well carry the unit out of one it deployed in for want of room).
+            int dangerousStaying = stay.Count(e =>
+                InDangerousTerrain(e.Position, GetBaseRadius(e.Binding.GetValue())));
 
             var self = new HashSet<object>(ReferenceEqualityComparer.Instance);
             foreach (DataBinding<T> binding in request.ModelsToPlace)
@@ -159,6 +171,12 @@ namespace FDG.Ai.Resolvers
                     moved.Add(new PlacedObjectEntry<T>(entry.Binding, p));
                 }
 
+                if (legal && moved.Count(e => InDangerousTerrain(e.Position,
+                        GetBaseRadius(e.Binding.GetValue()))) > dangerousStaying)
+                {
+                    legal = false;
+                }
+
                 if (legal) return moved;
             }
 
@@ -181,6 +199,7 @@ namespace FDG.Ai.Resolvers
             _impassibleTerrain = _tableState.Terrain.Objects
                 .Where(t => t.TerrainType.HasFlag(ETerrainType.Impassible))
                 .ToList();
+            _dangerousTerrain = SnapshotDangerousTerrain(request);
             float minEnemyDist = request.MinDistanceFromEnemiesInches;
             var enemies = minEnemyDist > 0f
                 ? GetEnemyPositions(request.TargetPlayerID)
@@ -354,6 +373,10 @@ namespace FDG.Ai.Resolvers
             // rather than an unchecked clamped guess (see BlockPenalty).
             var bestCentre = new Position(startCx, startCz);
             float bestPenalty = float.PositiveInfinity;
+            // #466: the legal centre with the fewest bases in Dangerous terrain, for when no legal centre
+            // is clear of it - a legal spot in the mire still beats an illegal one outside it.
+            Position? leastDangerous = null;
+            int fewestDangerous = int.MaxValue;
 
             foreach (float cz in CandidateAxis(startCz, czMin, czMax, spacingZ))
                 foreach (float cx in CandidateAxis(startCx, cxMin, cxMax, spacingX))
@@ -361,11 +384,17 @@ namespace FDG.Ai.Resolvers
                     var center = new Position(cx, cz);
                     float penalty = BlockPenalty(center, zone, radius, offsets,
                         existing, enemies, minEnemyDist);
-                    if (penalty <= 0f) return center;   // fully legal: unchanged fast path
+                    if (penalty <= 0f)
+                    {
+                        int dangerous = DangerousBaseCount(center, radius, offsets);
+                        if (dangerous == 0) return center;   // fully legal and clear: the fast path
+                        if (dangerous < fewestDangerous) { fewestDangerous = dangerous; leastDangerous = center; }
+                        continue;
+                    }
                     if (penalty < bestPenalty) { bestPenalty = penalty; bestCentre = center; }
                 }
 
-            return bestCentre;
+            return leastDangerous ?? bestCentre;
         }
 
         // Values from `start` outward (start, +step, -step, +2step, …), clamped to [min,max]; if the range is
@@ -409,6 +438,10 @@ namespace FDG.Ai.Resolvers
                 Math.Clamp(preferredCx, MathF.Min(cxMin, cxMax), MathF.Max(cxMin, cxMax)), czMin);
             Float2 bestFacing = new Float2(0f, 1f);
             float bestPenalty = float.PositiveInfinity;
+            // #466: as FindBlockCenter - the legal edge centre with the fewest bases in Dangerous terrain.
+            Position? leastDangerous = null;
+            Float2 leastDangerousFacing = new Float2(0f, 1f);
+            int fewestDangerous = int.MaxValue;
 
             foreach (var edge in edges.OrderBy(e => e.dist))
             {
@@ -420,10 +453,21 @@ namespace FDG.Ai.Resolvers
                         var centre = new Position(cx, cz);
                         float penalty = BlockPenalty(centre, zone, radius, offsets,
                             existing, enemies, minEnemyDist);
-                        if (penalty <= 0f)                      // fully legal: unchanged fast path
+                        if (penalty <= 0f)
                         {
-                            inwardFacing = edge.facing;
-                            return centre;
+                            int dangerous = DangerousBaseCount(centre, radius, offsets);
+                            if (dangerous == 0)                 // fully legal and clear: the fast path
+                            {
+                                inwardFacing = edge.facing;
+                                return centre;
+                            }
+                            if (dangerous < fewestDangerous)
+                            {
+                                fewestDangerous = dangerous;
+                                leastDangerous = centre;
+                                leastDangerousFacing = edge.facing;
+                            }
+                            continue;
                         }
                         if (penalty < bestPenalty)
                         {
@@ -438,8 +482,53 @@ namespace FDG.Ai.Resolvers
             // but touching and never scattered, matching the non-edge fallback's philosophy). Previously this
             // returned a clamped bottom-edge guess that no check had ever looked at, which is how an allied
             // block got deployed on top of another one.
+            if (leastDangerous is Position legalCentre)
+            {
+                inwardFacing = leastDangerousFacing;
+                return legalCentre;
+            }
             inwardFacing = bestFacing;
             return bestCentre;
+        }
+
+        /// <summary>
+        /// #466: whether the placing unit shrugs off Dangerous terrain (Flying / Aircraft - the AllTerrain
+        /// ignore scope, the same waiver <c>MovementExecutor.RollActivationDangerousTerrain</c> applies), so
+        /// the block search need not steer round it. The solo resolver has no rule evaluator and answers no:
+        /// avoiding a piece a flyer could have stood in costs nothing worth a rules query here. The
+        /// Tactician overrides it.
+        /// </summary>
+        protected virtual bool IgnoresDangerousTerrain(PlaceObjectsRequest<T> request) => false;
+
+        private IReadOnlyList<ITerrain> SnapshotDangerousTerrain(PlaceObjectsRequest<T> request)
+        {
+            List<ITerrain> dangerous = _tableState.Terrain.Objects
+                .Where(t => t.TerrainType.HasFlag(ETerrainType.Dangerous))
+                .ToList();
+            if (dangerous.Count == 0 || IgnoresDangerousTerrain(request)) return System.Array.Empty<ITerrain>();
+            return dangerous;
+        }
+
+        // Circumscribing-disc footprint, like every other layout check here: conservative, so a block the
+        // search calls clear has no base the activation test (true base shape) would find in the piece.
+        private bool InDangerousTerrain(Position p, float radius)
+        {
+            if (_dangerousTerrain.Count == 0) return false;
+            var point = new Float2(p.x, p.z);
+            foreach (ITerrain piece in _dangerousTerrain)
+                if (piece.Shape.DoesPathIntersectZone(point, point, radius)) return true;
+            return false;
+        }
+
+        /// <summary>#466: how many bases of a block centred at <paramref name="center"/> would stand in
+        /// Dangerous terrain. Not a legality term (see <see cref="_dangerousTerrain"/>).</summary>
+        private int DangerousBaseCount(Position center, float radius, (float dx, float dz)[] offsets)
+        {
+            if (_dangerousTerrain.Count == 0) return 0;
+            int count = 0;
+            foreach ((float dx, float dz) in offsets)
+                if (InDangerousTerrain(new Position(center.x + dx, center.z + dz), radius)) count++;
+            return count;
         }
 
         /// <summary>

@@ -325,6 +325,12 @@ namespace FDG.Ai.Tactician.Resolvers
             return worst;
         }
 
+        // #466: Flying / Aircraft take no Dangerous terrain test, so their deployment need not steer
+        // round a piece (the waiver RollActivationDangerousTerrain applies).
+        protected override bool IgnoresDangerousTerrain(PlaceObjectsRequest<T> request) =>
+            OwningUnit(request) is DataBinding<UnitData> unit
+            && MovementRuleQueries.IgnoresAllTerrain(unit.GetValue(), _evaluator);
+
         private DataBinding<UnitData>? OwningUnit(PlaceObjectsRequest<T> request)
         {
             ArmyData? army = SpellValuation.ArmyOf(_tableState, request.TargetPlayerID);

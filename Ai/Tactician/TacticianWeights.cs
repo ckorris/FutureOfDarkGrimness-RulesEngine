@@ -223,6 +223,19 @@ namespace FDG.Ai.Tactician
         // all), so "is the shuffle worth it?" resolves in the argmax, not here.
         public static float MoveLaneBlock = 0.2f;
 
+        // #466: what the "activates in Dangerous terrain" test costs, per value fraction of the wounds it is
+        // expected to take. Was MoveRetaliation (0.45), a weight discounted on purpose because enemy fire
+        // on an endpoint is a maybe (see above); the test is a certainty, so it is priced at par with
+        // damage dealt. At 0.45 a 6in step toward an objective outbid a sixth of the unit, and a unit in
+        // the mire rushed deeper into it instead of taking the exit.
+        public static float MoveDangerousTerrain = 1f;
+
+        // #466: how much MORE than the one certain test a unit pays for ending wholly inside Dangerous
+        // terrain, scaled by the share of its models still in it (TacticianPlanner.DangerousEndCost). At 1 a
+        // unit left entirely in the piece is priced at two tests - this one and the one it will owe again
+        // because it cannot get out in a single move either - and a unit with one base in at just over one.
+        public static float MoveDangerousDepth = 1f;
+
         // A5-8 (Chris): a landed charge also DEGRADES the target's next volley - it still shoots
         // on its own activation, but with fewer models and chargers obscuring lanes - so a charge
         // earns this bonus per expected wound of the target's ranged output (reference Q4/D4).

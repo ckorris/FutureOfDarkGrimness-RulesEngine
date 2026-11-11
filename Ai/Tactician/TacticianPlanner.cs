@@ -1240,8 +1240,9 @@ namespace FDG.Ai.Tactician
                  - TacticianWeights.MoveLaneBlock * LaneBlockValue(end)
                  // #442 (#446): ending in Dangerous terrain costs a full-pool test (one die per wound to destroy the
                  // unit, each 1 a wound) at the START of the next activation - a certain cost, so it is not
-                 // posture-scaled; priced in the retaliation currency. Flying / Aircraft are exempt.
-                 - TacticianWeights.MoveRetaliation * DangerousEndCost(candidate);
+                 // posture-scaled, and (#466) priced at its own weight rather than the discounted retaliation
+                 // one: the enemy may not shoot, the mire always bites. Flying / Aircraft are exempt.
+                 - TacticianWeights.MoveDangerousTerrain * DangerousEndCost(candidate);
 
             // #264 issue 2: the reachable bonus is a TIE-BREAK between candidates that are already
             // worth something ("if two plans are worth the same, take the one that actually gets
@@ -1916,14 +1917,26 @@ namespace FDG.Ai.Tactician
 
         // #442 (#446): the expected wounds of the "activates in Dangerous terrain" test (WoundsToDestroy / 6) as a
         // value fraction, when the candidate leaves the unit standing in a Dangerous piece; 0 otherwise.
+        //
+        // #466: graded by how much of the unit is still in the piece. One base in it owes the whole test, so
+        // the full cost is the floor; on top, the share of the unit left standing in it scales the cost up
+        // to (1 + MoveDangerousDepth) - a unit deep in a (usually also Difficult) piece will not clear it
+        // next activation either and owes a second test, while one toe in is out with any move. Flat, the
+        // cost cancelled between candidates that all ended somewhere in the piece and "most of the way
+        // out" earned nothing - how the Biker Sisters came to shuffle sideways inside their own mire.
+        // No cost in the last round: the test is owed at the unit's NEXT activation, and there is none.
         private float DangerousEndCost(MacroAction candidate)
         {
             if (IgnoresAllTerrain) return 0f;
+            if (RoundEndProjection.IsLastRound(_tableState)) return 0f;
             UnitData self = _activeUnit!.GetValue();
-            if (!TacticalAnalysis.EndsInDangerousTerrain(self,
-                    candidate.Intent == EMacroIntent.Hold ? null : candidate.Move, TerrainSnapshot()))
-                return 0f;
-            return ValueFraction(self.GetWoundsToDestroy() / 6f, self);
+            int inside = TacticalAnalysis.ModelsEndingInDangerousTerrain(self,
+                candidate.Intent == EMacroIntent.Hold ? null : candidate.Move, TerrainSnapshot());
+            if (inside == 0) return 0f;
+            int living = Math.Max(1, self.Models.Count(m => m.GetIsAlive()));
+            float share = Math.Min(1f, inside / (float)living);
+            return ValueFraction(self.GetWoundsToDestroy() / 6f, self)
+                * (1f + TacticianWeights.MoveDangerousDepth * share);
         }
 
         // #384: what a SIGHT test must clear from a candidate endpoint - terrain, plus other

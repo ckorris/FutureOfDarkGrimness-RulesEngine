@@ -399,9 +399,131 @@ namespace FDG.Ai.Tactician
                 }
             }
 
+            // M15 - leave Dangerous terrain (#466): a unit that activates with a base in a Dangerous piece
+            // has just tested (#446) and tests again next activation unless it gets out. Nothing above aims
+            // at "out": the objective / enemy goals usually lie across MORE of the piece than one move
+            // covers (it is typically Difficult too), so every candidate ended in it. Offer the nearest
+            // clear ground in up to two directions, at both budgets (Advance keeps the unit shooting; Rush
+            // reaches farther). Gated on standing in one, so a clean table generates nothing; Flying /
+            // Aircraft take no test and are skipped, and so is the last round (the next test is owed at
+            // an activation that never comes).
+            if (!ignoresAllTerrain
+                && !RoundEndProjection.IsLastRound(tableState)
+                && TacticalAnalysis.ModelsEndingInDangerousTerrain(self, null, terrain) > 0)
+            {
+                foreach (Position goal in ClearGroundGoals(start, living, rush, terrain))
+                {
+                    candidates.Add(Plan(EMacroIntent.LeaveDangerousTerrain,
+                        $"intent=LeaveDangerousTerrain to=({goal.x:F0},{goal.z:F0})",
+                        EActionType.Advance, unit, living, tableState, evaluator, goal, advanceBudget,
+                        canMoveThroughEnemies, ignoresDifficult, ignoresAllTerrain, goalRadius: 1f,
+                        sharedGrid: sharedGrid, scene: scene));
+                    candidates.Add(Plan(EMacroIntent.LeaveDangerousTerrain,
+                        $"intent=LeaveDangerousTerrain to=({goal.x:F0},{goal.z:F0}) rush",
+                        EActionType.Rush, unit, living, tableState, evaluator, goal, rushBudget,
+                        canMoveThroughEnemies, ignoresDifficult, ignoresAllTerrain, goalRadius: 1f,
+                        sharedGrid: sharedGrid, scene: scene));
+                }
+
+                // If the unit is going to move and CAN end clear, it does not end in the piece. This is a
+                // rule in the candidate list rather than a price because the Strategist's search cannot
+                // see the price: the test lands at the unit's next activation, beyond the tree's horizon,
+                // and the leaf evaluator knows nothing of terrain - so a move deeper into the mire looked
+                // free there however the one-ply planner scored it (the 2026-11-04 Bikers re-run still
+                // shuffled inside it with the cost alone). Standing still stays on the list (a marker or
+                // a firing position can be worth the test - the planner's cost decides that one), and so
+                // does a charge that lands (the fight is its own argument).
+                if (candidates.Any(c => c.Intent == EMacroIntent.LeaveDangerousTerrain
+                        && TacticalAnalysis.ModelsEndingInDangerousTerrain(self, c.Move, terrain) == 0))
+                {
+                    candidates.RemoveAll(c => c.Intent != EMacroIntent.Hold
+                        && !(c.ActionType == EActionType.Charge && c.Feasibility == EFeasibility.Reachable)
+                        && TacticalAnalysis.ModelsEndingInDangerousTerrain(self, c.Move, terrain) > 0);
+                }
+            }
+
             return PruneWithDiversity(candidates, candidateBudget);
         }
             finally { global::FDG.Ai.Tactician.Search.SearchTiming.Stop(global::FDG.Ai.Tactician.Search.SearchTiming.Stage.Enumerate, __probe); }
+        }
+
+        // M15 goal search (#466). Slack added to each base's radius so the moved unit lands clear of the
+        // piece rather than brushing it, the sweep's resolution, and how far apart two exits must point to
+        // count as different ways out.
+        private const float LeaveDangerousMarginInches = 0.25f;
+        private const float LeaveDangerousStepInches = 0.5f;
+        private const int LeaveDangerousDirections = 16;
+        private const float LeaveDangerousMinSpreadCos = 0.5f; // 60 degrees
+
+        /// <summary>
+        /// The nearest centroids, in up to two well-separated directions, at which the unit - shifted
+        /// rigidly as it stands, each base by its circumscribing disc - is on the table and clear of every
+        /// Dangerous and Impassible piece. The formation itself, not a disc around it: a unit deployed
+        /// against its table edge would never fit a bounding disc there, and that is exactly where a mire in
+        /// a deployment zone catches it. Searched out to <paramref name="maxReach"/>, deliberately farther
+        /// than one move through a Difficult piece covers: a unit that cannot get clear this activation is
+        /// still aimed at the nearest edge, so its next move finishes the job.
+        /// </summary>
+        private static List<Position> ClearGroundGoals(Position start, List<DataBinding<ModelData>> living,
+            float maxReach, List<ITerrain> terrain)
+        {
+            var bases = living.Select(mb => (Offset: (X: mb.GetValue().Position.x - start.x,
+                    Z: mb.GetValue().Position.z - start.z),
+                Radius: mb.GetValue().BaseShape.CircumscribedRadiusInches)).ToList();
+
+            List<ITerrain> avoid = terrain
+                .Where(t => t.TerrainType.HasFlag(ETerrainType.Dangerous)
+                    || t.TerrainType.HasFlag(ETerrainType.Impassible))
+                .ToList();
+
+            var exits = new List<(float Distance, float DirX, float DirZ, Position Goal)>();
+            for (int i = 0; i < LeaveDangerousDirections; i++)
+            {
+                float angle = i * (2f * MathF.PI / LeaveDangerousDirections);
+                float dirX = MathF.Cos(angle), dirZ = MathF.Sin(angle);
+                for (float d = LeaveDangerousStepInches; d <= maxReach; d += LeaveDangerousStepInches)
+                {
+                    var goal = new Position(start.x + dirX * d, start.z + dirZ * d);
+                    bool offTable = false, blocked = false;
+                    foreach (var (offset, radius) in bases)
+                    {
+                        float x = goal.x + offset.X, z = goal.z + offset.Z;
+                        // The table edge takes no slack (and a hair of tolerance): a unit deployed flush
+                        // against its edge slides along it legally.
+                        float edge = radius - 0.01f;
+                        if (x < edge || z < edge
+                            || x > GameWideConstants.DEFAULT_TABLE_WIDTH_INCHES - edge
+                            || z > GameWideConstants.DEFAULT_TABLE_HEIGHT_INCHES - edge)
+                        {
+                            offTable = true;
+                            break;
+                        }
+                        var point = new Float2(x, z);
+                        if (avoid.Any(piece => piece.Shape.DoesPathIntersectZone(point, point,
+                                radius + LeaveDangerousMarginInches)))
+                            blocked = true;
+                    }
+                    if (offTable) break; // a base past the edge only gets farther past it this way
+                    if (blocked) continue;
+                    exits.Add((d, dirX, dirZ, goal));
+                    break;
+                }
+            }
+
+            var goals = new List<Position>();
+            (float DirX, float DirZ)? first = null;
+            foreach (var exit in exits.OrderBy(e => e.Distance))
+            {
+                if (first is (float fx, float fz))
+                {
+                    if (exit.DirX * fx + exit.DirZ * fz > LeaveDangerousMinSpreadCos) continue;
+                    goals.Add(exit.Goal);
+                    break;
+                }
+                first = (exit.DirX, exit.DirZ);
+                goals.Add(exit.Goal);
+            }
+            return goals;
         }
 
         // M11: for each affordable spell, the intended target is the highest-value legal-affinity

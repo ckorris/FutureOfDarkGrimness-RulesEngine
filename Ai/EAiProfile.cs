@@ -22,5 +22,12 @@ namespace FDG.Ai
         /// search failure degrades to plain Tactician (plan G3). Lobby name: "Strategist Bot".
         /// </summary>
         Strategist,
+        /// <summary>
+        /// Lab-only (#474): the Strategist as it stood before the OPR 3.6 retune - a generated copy
+        /// of the policy, scorer, weights and search under <c>Ai/Frozen/V1</c>, searching with the
+        /// 3.5-trained <c>StrategistLeafV1</c> net. Exists so the retuned Strategist can be benched
+        /// head to head against it in one game. Never offered in the lobby; temporary.
+        /// </summary>
+        StrategistV1,
     }
 }

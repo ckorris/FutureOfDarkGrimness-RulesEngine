@@ -120,6 +120,12 @@ namespace FDG.Ai.Tactician
         private LineOfSightUtilities.ModelBlockerSet? _fireBlockerSet;
         private readonly Dictionary<DataReference, List<ITerrain>> _fireBlockers = new();
         private bool? _activeHasFireableTarget;
+        // #474: FireShare's two memos. Per (enemy, moved): each living gun-carrying model's position and reach
+        // against that enemy. Per (enemy, moved, formation offset in quarter inches): the share itself.
+        private readonly record struct ModelReach(Position Position, IBaseShape Shape, Float2 Facing,
+            float SightRange, float BlindRange);
+        private readonly Dictionary<(DataReference Enemy, bool Moved), List<ModelReach>> _modelReach = new();
+        private readonly Dictionary<(DataReference Enemy, bool Moved, int Dx, int Dz), float> _fireShare = new();
         // #365: total enemy melee threat to the active unit. Endpoint-independent (it asks how
         // hard they hit, not from where), so it is an activation-level constant, not per candidate.
         private float? _meleeThreatTotal;
@@ -309,6 +315,8 @@ namespace FDG.Ai.Tactician
             _fireBlockerSet = null;
             _fireBlockers.Clear();
             _activeHasFireableTarget = null;
+            _modelReach.Clear();
+            _fireShare.Clear();
             _meleeThreatTotal = null;
         }
 
@@ -1033,13 +1041,24 @@ namespace FDG.Ai.Tactician
                     // may be undervalued, while the phantom volley through a wall (the failure that
                     // walked units into wall shadows expecting a shot) can no longer be credited.
                     // Indirect weapons keep their value - the estimate exempts them per weapon.
+                    //
+                    // #474: the lane is asked per MODEL, not once for the centroid. A whole-unit volley was being
+                    // credited to a unit with one or two rifles on the target as long as its centroid had a
+                    // lane, which made standing in a corner out-score walking to an objective (2026-11-11
+                    // replay, R1 Warriors: 0.316 for a volley 1-2 of 7 rifles could take). The volley is scaled
+                    // by the share of gun-carrying models with a target model in range and sight, the formation
+                    // carried rigidly to the candidate's endpoint (FireShare). Hold and moves are priced by the
+                    // SAME test on purpose: pricing only the Hold per model left a 1.5" shuffle with the full
+                    // centroid volley as the top candidate.
+                    bool attackerMoved = candidate.Intent != EMacroIntent.Hold;
                     AttackEstimate shot = ShotEstimate(_activeUnit, enemyBinding, enemyBinding, incoming: false,
-                        new AttackContext(Math.Max(1f, endDistance),
-                            AttackerMoved: candidate.Intent != EMacroIntent.Hold,
-                            SightFactor: hasLane ? 1f : 0f));
+                        new AttackContext(Math.Max(1f, endDistance), AttackerMoved: attackerMoved));
                     // #442 (#434 Hazardous): a volley that wounds its own shooters is worth that much less.
-                    offense = Math.Max(offense, ValueFraction(shot.ExpectedWounds, enemy)
-                        - ValueFraction(shot.ExpectedSelfWounds, self));
+                    float volley = ValueFraction(shot.ExpectedWounds, enemy) - ValueFraction(shot.ExpectedSelfWounds, self);
+                    // The per-model pass is only paid for when the range gate left something to scale.
+                    if (shot.ExpectedWounds > 0f)
+                        volley *= FireShare(enemyBinding, end.x - now.x, end.z - now.z, attackerMoved);
+                    offense = Math.Max(offense, volley);
                 }
 
                 // Approach value (#191 A4 gate fix - the mechanism behind the two failed gates:
@@ -1921,33 +1940,120 @@ namespace FDG.Ai.Tactician
         {
             UnitData self = _activeUnit!.GetValue();
             UnitData enemy = enemyBinding.GetValue();
+            List<ITerrain> blockers = FireBlockersAgainst(enemyBinding);
+            foreach (DataBinding<ModelData> modelBinding in _activeUnit.ModelBindings())
+            {
+                ModelData model = modelBinding.GetValue();
+                if (model.GetIsAlive() && ModelCanFireAt(model, self, enemy, blockers) == true) return true;
+            }
+            return false;
+        }
 
+        private List<ITerrain> FireBlockersAgainst(DataBinding<UnitData> enemyBinding)
+        {
             if (!_fireBlockers.TryGetValue(enemyBinding.Reference, out List<ITerrain>? blockers))
             {
-                _fireBlockerSet ??= LineOfSightUtilities.BuildModelBlockerSet(_tableState, self, _seeThroughFriendlyUnits);
-                blockers = TerrainSnapshot().Concat(_fireBlockerSet.Excluding(enemy)).ToList();
+                _fireBlockerSet ??= LineOfSightUtilities.BuildModelBlockerSet(_tableState, _activeUnit!.GetValue(),
+                    _seeThroughFriendlyUnits);
+                blockers = TerrainSnapshot().Concat(_fireBlockerSet.Excluding(enemyBinding.GetValue())).ToList();
                 _fireBlockers[enemyBinding.Reference] = blockers;
             }
+            return blockers;
+        }
 
+        // Null = the model carries no ranged weapon that could ever reach this enemy; otherwise whether one of
+        // them has a target model in range and sight from where the model stands.
+        private bool? ModelCanFireAt(ModelData model, UnitData self, UnitData enemy, List<ITerrain> blockers)
+        {
+            bool armed = false;
+            bool?[]? sight = null;
+            foreach (Weapon weapon in model.Weapons)
+            {
+                if (weapon.RangeInches <= 0f) continue;
+                float range = RangeRuleQueries.EffectiveRange(self, weapon, enemy, _evaluator);
+                if (range <= 0f) continue;
+                armed = true;
+                bool ignoresSight = SightRuleQueries.IgnoresTerrain(self, weapon, _evaluator, attackerMoved: false);
+                sight ??= new bool?[enemy.Models.Count];
+                if (ShotEligibility.CanHitAny(model.PositionBinding.GetValue(), model.BaseShape, model.Facing,
+                        enemy.Models, ignoresSight ? null : blockers, range, sight))
+                    return true;
+            }
+            return armed ? false : null;
+        }
+
+        /// <summary>
+        /// #474: of the active unit's living models that carry a gun able to reach <paramref name="enemyBinding"/>
+        /// at all, the share that would have a target model in range and sight with the whole formation shifted
+        /// by (<paramref name="dx"/>, <paramref name="dz"/>) - 1 when every rifle has a target, 0 when none has.
+        /// <para>
+        /// A scoring estimate, cheaper than the shoot stage's gate and not a substitute for it: sight is tested
+        /// against <see cref="SightSnapshot"/> (terrain, and friendly units unless the house rule sees through
+        /// them) but not against other enemy bases, the formation is assumed to move rigidly (the movement
+        /// planner may do better), and it counts models rather than firepower.
+        /// </para>
+        /// </summary>
+        private float FireShare(DataBinding<UnitData> enemyBinding, float dx, float dz, bool attackerMoved)
+        {
+            var key = (enemyBinding.Reference, attackerMoved, (int)MathF.Round(dx * 4f), (int)MathF.Round(dz * 4f));
+            if (_fireShare.TryGetValue(key, out float known)) return known;
+
+            UnitData enemy = enemyBinding.GetValue();
+            List<ModelReach> shooters = ModelReachAgainst(enemyBinding, attackerMoved);
+            List<ITerrain> blockers = SightSnapshot();
+            int firing = 0;
+            foreach (ModelReach shooter in shooters)
+            {
+                var from = new Position(shooter.Position.x + dx, shooter.Position.z + dz);
+                float longest = Math.Max(shooter.SightRange, shooter.BlindRange);
+                foreach (IModel target in enemy.Models)
+                {
+                    if (!target.GetIsAlive()) continue;
+                    if (target.Position.x == 0f && target.Position.z == 0f) continue;
+                    float distance = DistanceUtilities.GetBaseToBaseDistanceInches_3D(from, target.Position,
+                        shooter.Shape, shooter.Facing, target.BaseShape, target.Facing);
+                    if (distance > longest) continue;
+                    if (distance > shooter.BlindRange
+                        && !LineOfSightUtilities.HasLineOfSight(from, target.Position, blockers)) continue;
+                    firing++;
+                    break;
+                }
+            }
+            float share = shooters.Count == 0 ? 0f : (float)firing / shooters.Count;
+            _fireShare[key] = share;
+            return share;
+        }
+
+        // Each living model's longest reach against this enemy with a weapon that needs a sight line and with
+        // one that does not (Indirect on a Hold). Models with neither are left out.
+        private List<ModelReach> ModelReachAgainst(DataBinding<UnitData> enemyBinding, bool attackerMoved)
+        {
+            if (_modelReach.TryGetValue((enemyBinding.Reference, attackerMoved), out List<ModelReach>? cached))
+                return cached;
+            UnitData self = _activeUnit!.GetValue();
+            UnitData enemy = enemyBinding.GetValue();
+            var reaches = new List<ModelReach>();
             foreach (DataBinding<ModelData> modelBinding in _activeUnit.ModelBindings())
             {
                 ModelData model = modelBinding.GetValue();
                 if (!model.GetIsAlive()) continue;
-
-                bool?[]? sight = null;
+                float sightRange = 0f, blindRange = 0f;
                 foreach (Weapon weapon in model.Weapons)
                 {
                     if (weapon.RangeInches <= 0f) continue;
                     float range = RangeRuleQueries.EffectiveRange(self, weapon, enemy, _evaluator);
                     if (range <= 0f) continue;
-                    bool ignoresSight = SightRuleQueries.IgnoresTerrain(self, weapon, _evaluator, attackerMoved: false);
-                    sight ??= new bool?[enemy.Models.Count];
-                    if (ShotEligibility.CanHitAny(model.PositionBinding.GetValue(), model.BaseShape, model.Facing,
-                            enemy.Models, ignoresSight ? null : blockers, range, sight))
-                        return true;
+                    if (SightRuleQueries.IgnoresTerrain(self, weapon, _evaluator, attackerMoved))
+                        blindRange = Math.Max(blindRange, range);
+                    else
+                        sightRange = Math.Max(sightRange, range);
                 }
+                if (sightRange <= 0f && blindRange <= 0f) continue;
+                reaches.Add(new ModelReach(model.PositionBinding.GetValue(), model.BaseShape, model.Facing,
+                    sightRange, blindRange));
             }
-            return false;
+            _modelReach[(enemyBinding.Reference, attackerMoved)] = reaches;
+            return reaches;
         }
 
         /// <summary>

@@ -51,6 +51,7 @@ namespace FDG.Ai.Tactician
         // the arriving-pressure term. Endpoint-independent, computed lazily per activation.
         private readonly Dictionary<DataReference, Position> _enemyProjected = new();
         private readonly Dictionary<DataReference, float> _enemyMaxRange = new();
+        private readonly Dictionary<DataReference, float> _ourMaxRange = new();
         // Round-scaled projected-objective deficit in [-1, 1] (positive = losing the race) -
         // the risk-posture tilt. Endpoint-independent, computed lazily per activation.
         private float? _posture;
@@ -292,6 +293,7 @@ namespace FDG.Ai.Tactician
             _enemyAltTarget.Clear();
             _enemyProjected.Clear();
             _enemyMaxRange.Clear();
+            _ourMaxRange.Clear();
             _posture = null;
             _objectiveRoutes.Clear();
             _enemyRoutes.Clear();
@@ -995,6 +997,8 @@ namespace FDG.Ai.Tactician
             float retaliation = 0f;
             float approach = 0f;
             float projectedThreat = 0f;
+            float firingPosition = 0f;
+            float ownAdvance = Math.Max(1f, BudgetsOf(_activeUnit).Advance);
             // #365 Tier 1: two opposing signals, each normalised against its OWN kind of threat.
             // Sharing a denominator was wrong (Chris): under a heavy melee threat that reaches every
             // candidate alike, melee mass in the denominator diluted - and clamping at zero outright
@@ -1059,6 +1063,33 @@ namespace FDG.Ai.Tactician
                     if (shot.ExpectedWounds > 0f)
                         volley *= FireShare(enemyBinding, end.x - now.x, end.z - now.z, attackerMoved);
                     offense = Math.Max(offense, volley);
+                }
+
+                // #474 slice 2b (Chris): the firing position the endpoint is, NEXT round. The offense term above
+                // pays only for the volley taken this activation, so a move that shoots nothing now was worth
+                // nothing as a shooting move however good the ground it reached. This is the mirror of the
+                // arriving-pressure forecast below: our best volley from the endpoint against where this enemy
+                // is projected to stand (a rush step toward a marker it does not own, or toward us - so ground
+                // that covers a contested marker pays through the same projection). Full inside our range,
+                // ramping to zero over one of our own advances beyond it. Unlike the threat forecast it IS
+                // sight-gated (one centroid line to the projected position): the enemy moves, the wall does
+                // not, and without the gate a wall shadow facing a gunline read as a firing position (#363's
+                // phantom volley again; TacticianLineOfSightTests caught it). Paid to every candidate, the
+                // Hold included, so it compares endpoints.
+                float ourRange = OurMaxRangeAgainst(enemyBinding);
+                if (ourRange > 0f)
+                {
+                    Position setupTarget = ProjectedEnemyPosition(enemyBinding);
+                    float setupDistance = Distance(end, setupTarget);
+                    float setupRamp = ArrivalRamp(setupDistance - ourRange, ownAdvance);
+                    if (setupRamp > 0f && LineOfSightUtilities.HasLineOfSight(end, setupTarget, SightSnapshot()))
+                    {
+                        AttackEstimate setup = ShotEstimate(_activeUnit, enemyBinding, enemyBinding, incoming: false,
+                            new AttackContext(Math.Max(1f, Math.Min(setupDistance, ourRange)),
+                                AttackerMoved: setupDistance > ourRange));
+                        firingPosition = Math.Max(firingPosition, setupRamp
+                            * (ValueFraction(setup.ExpectedWounds, enemy) - ValueFraction(setup.ExpectedSelfWounds, self)));
+                    }
                 }
 
                 // Approach value (#191 A4 gate fix - the mechanism behind the two failed gates:
@@ -1254,6 +1285,7 @@ namespace FDG.Ai.Tactician
                    TacticianWeights.MoveDamage * offense
                  - riskScale * TacticianWeights.MoveRetaliation * retaliation
                  - riskScale * TacticianWeights.MoveProjectedThreat * projectedThreat
+                 + TacticianWeights.MoveFiringPosition * firingPosition
                  + TacticianWeights.MoveCoverHabit * coverShare
                  + objectiveScale * urgency * TacticianWeights.MoveObjective * objectiveDelta
                  // A5-8: the gradient is deadline-scaled per objective INSIDE ObjectiveApproach.
@@ -1898,6 +1930,16 @@ namespace FDG.Ai.Tactician
             float range = TacticalAnalysis.MaxWeaponRange(
                 enemyBinding.GetValue(), _activeUnit!.GetValue(), _evaluator);
             _enemyMaxRange[enemyBinding.Reference] = range;
+            return range;
+        }
+
+        // Longest effective range the active unit has against this enemy (0 = no gun that reaches it at all).
+        private float OurMaxRangeAgainst(DataBinding<UnitData> enemyBinding)
+        {
+            if (_ourMaxRange.TryGetValue(enemyBinding.Reference, out float cached)) return cached;
+            float range = TacticalAnalysis.MaxWeaponRange(
+                _activeUnit!.GetValue(), enemyBinding.GetValue(), _evaluator);
+            _ourMaxRange[enemyBinding.Reference] = range;
             return range;
         }
 

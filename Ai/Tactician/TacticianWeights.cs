@@ -114,6 +114,11 @@ namespace FDG.Ai.Tactician
         // be penalized for standing its ground.
         public static float MoveProjectedThreat = 0.15f;
 
+        // ADDED 2026-11-12 (#474 slice 2b, Chris): the mirror of MoveProjectedThreat - OUR best volley next
+        // round from the candidate endpoint against where each enemy is projected to stand. Pays a move for
+        // the firing position it reaches when it shoots nothing this activation. Same forecast weight.
+        public static float MoveFiringPosition = 0.15f;
+
         // #365 Tier 1, the wall-hugging reflex. REPLACED 2026-08-06 the #363 facet-3 scalar
         // (BlockedThreatShare), which discounted incoming fire when a wall cut the lane. That was
         // fact-math on a forecast: a boolean LoS test against where a shooter stands RIGHT NOW,

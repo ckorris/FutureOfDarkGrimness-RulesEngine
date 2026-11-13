@@ -24,6 +24,7 @@ namespace FDG.Ai.Tactician.Search
     public sealed class TacticianActionSpace : IActionSpace
     {
         private readonly SearchOptions _options;
+        private TacticianRuleLookup? _rules; // #474 phase 3d: shared by the search's workers
 
         public TacticianActionSpace(SearchOptions options) => _options = options;
 
@@ -220,7 +221,7 @@ namespace FDG.Ai.Tactician.Search
             public bool SeeThroughFriendlyUnits;
         }
 
-        private static Scratch Load(SearchNode node)
+        private Scratch Load(SearchNode node)
         {
             if (node.Scratch is Scratch cached) return cached;
             if (node.Snapshot == null)
@@ -233,8 +234,12 @@ namespace FDG.Ai.Tactician.Search
             GameProgressData progress = GameProgressUtilities.TryGetProgress(store)
                 ?? throw new InvalidOperationException("TacticianActionSpace: the snapshot carries no GameProgressData.");
             var table = new TableState(store);
-            // The same bare evaluator the Tactician's own registry builds (TacticianResolverRegistryFactory).
-            var evaluator = new RuleEvaluator(new ProbabilisticDiceRoller());
+            // The same evaluator the Tactician's own registry builds (TacticianResolverRegistryFactory). #474
+            // phase 3d: with a rule resolver, so granted rules are read. Rule definitions do not change during a
+            // game, so one lookup - built from the first node materialised - serves every node of this search.
+            if (_rules == null && TacticianWeights.ReadGrantedRules > 0f)
+                System.Threading.Interlocked.CompareExchange(ref _rules, new TacticianRuleLookup(table), null);
+            var evaluator = new RuleEvaluator(new ProbabilisticDiceRoller(), ruleResolver: _rules);
             bool seeThrough = progress.Settings.SeeThroughFriendlyUnits;
             var planner = new TacticianPlanner(table, evaluator, decisionLog: null, seeThrough);
             var scratch = new Scratch

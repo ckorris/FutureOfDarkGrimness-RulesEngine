@@ -275,6 +275,13 @@ namespace FDG.Ai.Tactician
         // (one activation of the three or so a unit has left mid-game), not a measured one.
         public static float ShakenValue = 0.35f;
 
+        // ADDED 2026-11-12 (#474 phase 3d). A SWITCH, not a weight (a float only so --weights can flip it):
+        // above 0 the Tactician's evaluator carries a rule resolver and so reads rules a unit holds through a
+        // RuleGrant token - an aura's Regeneration, a spell's buff or debuff - in every estimate. 0 is the bare
+        // evaluator it had since #191 (the negative control). Read when a planner or a search is built, not
+        // per decision.
+        public static float ReadGrantedRules = 1f;
+
         // A5-8 (Chris): Ambush arrivals aim BEHIND a vulnerable enemy unit, not at a marker -
         // "in real games they'll always pop up right behind a unit that they'll do lots of
         // damage to". Strike when the best victim is worth at least this much gross damage

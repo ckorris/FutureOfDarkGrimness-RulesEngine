@@ -80,6 +80,37 @@ namespace FDG.Utilities
         }
 
         /// <summary>
+        /// #471: every living on-table model of every unit not allied to <paramref name="activatingPlayer"/>,
+        /// as poses - the enemy side of <see cref="FindContacts"/> for a caller that holds hypothetical
+        /// positions for its own unit (a placement that has not been applied yet). The same enemy set
+        /// <see cref="AnyEnemyWithinStandoff"/> walks.
+        /// </summary>
+        public static List<StandoffPose> EnemyPoses(IGameContext gameContext, PlayerID activatingPlayer)
+        {
+            TeamData? playerTeam = gameContext.GameDataStore().GetAllValues<TeamData>()
+                .FirstOrDefault(t => t.IsPlayerOnTeam(activatingPlayer));
+            IReadOnlyList<PlayerID> alliedPlayers = playerTeam != null
+                ? playerTeam.Players
+                : new List<PlayerID> { activatingPlayer };
+
+            var poses = new List<StandoffPose>();
+            foreach (ArmyData army in gameContext.GameDataStore().GetAllValues<ArmyData>())
+            {
+                if (alliedPlayers.Contains(army.PlayerID)) continue;
+                foreach (DataBinding<UnitData> enemyUnit in army.UnitBindings)
+                {
+                    IUnit enemy = enemyUnit.GetValue();
+                    if (!enemy.GetIsOnBattlefield()) continue;
+                    foreach (IModel model in enemy.Models)
+                    {
+                        if (model.GetIsAlive()) poses.Add(new StandoffPose(model.Position, model.BaseShape, model.Facing));
+                    }
+                }
+            }
+            return poses;
+        }
+
+        /// <summary>
         /// True when any non-allied unit has a living model within the standoff distance of one of this unit's
         /// living models. Allies are excluded via the activating player's team, mirroring GetCanCharge's target
         /// screening.

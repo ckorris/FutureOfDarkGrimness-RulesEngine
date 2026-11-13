@@ -391,7 +391,13 @@ namespace FDG.Stages
                 // can resolve it to pay that cost. Fully layered - does not consume the move.
                 if (offer.Ability.Effect is Effect.Teleport)
                 {
-                    if (!context.HasAttacked && !outcomes.ContainsKey(offer.RuleName))
+                    // #471: 3.6 gives Teleport "when using Advance/Charge ... or Rush actions" - a unit held to
+                    // Hold alone (Immobile) has no action to teleport with, so it is not offered.
+                    bool hasMovingAction = allowedActions == null
+                        || allowedActions.Contains(EActionType.Advance)
+                        || allowedActions.Contains(EActionType.Rush)
+                        || allowedActions.Contains(EActionType.Charge);
+                    if (!context.HasAttacked && hasMovingAction && !outcomes.ContainsKey(offer.RuleName))
                     {
                         AbilityOffer teleportOffer = offer;
                         validOptions.Add(offer.RuleName);
@@ -628,6 +634,13 @@ namespace FDG.Stages
                 return false;
             }
 
+            // #471: a Teleport past 3" is a Rush (3.6: 3" with Advance/Charge, 6" with Rush) - no charge.
+            if (context.RushCommitted)
+            {
+                reasonIfCant = TeleportStage.RUSH_NO_CHARGE_REASON;
+                return false;
+            }
+
             // #355: a melee weapon is one reason to charge; a rule that fires on charge contact is the
             // other. Impact(X) / Heavy Impact(X) / Ravage(X) are the charge itself, not a weapon - and 138
             // corpus units (every APC, tank and speeder) carry one with no melee weapon at all, so gating on
@@ -840,7 +853,8 @@ namespace FDG.Stages
             // 0" Advance (D1, owner review): HasMoved records the spent move ACTION, and a player who wants to
             // shoot Holds instead. Checked before the distance cap, which this outranks (Quick Shot's
             // shoot-after-Rush permission does not reopen it either: the unit may not shoot after ANY move).
-            if (context.HasMoved
+            // #471: a unit that teleported is Advancing (or Rushing), not Holding - IsNotHolding covers both.
+            if (context.IsNotHolding
                 && Rules.Dispatch.ActionRestrictionQueries.ShootingAfterMovingForbiddenBy(
                     context.ActivatingUnit.GetValue(), gameContext.RuleEvaluator) is string noShootRule)
             {
@@ -861,8 +875,10 @@ namespace FDG.Stages
             // Aircraft only ever Advance — a forced 30-36" straight-line move — and may shoot after it, so the
             // normal advance-and-shoot distance cap (which distinguishes Advance from Rush) doesn't apply (#029).
             bool isAircraft = Rules.Dispatch.AircraftRules.IsAircraft(context.ActivatingUnit.GetValue());
-            bool overMoveShootCap = !isAircraft && context.HasMoved
+            bool movedPastShootCap = context.HasMoved
                 && context.MoveDistance.LessThanOrAlmostEqual(context.MoveShootAllowance) == false;
+            // #471: a Teleport past 3" is a Rush too, however far the Move itself went (or whether it happened).
+            bool overMoveShootCap = !isAircraft && (movedPastShootCap || context.RushCommitted);
 
             // #197 P20 Quick Shot: "this model may shoot after using Rush actions" waives the cap outright.
             // Quick Shot MARK is the same permission bound to one enemy ("friendly units get Quick Shot
@@ -881,8 +897,13 @@ namespace FDG.Stages
             }
 
             if (!ChooseRangedAttackStage.HasAnyFireableTarget(context.ActivatingUnit, context.GameContext,
-                    markedTargetsOnly, attackerMoved: context.HasMoved))
+                    markedTargetsOnly, attackerMoved: context.IsNotHolding))
             {
+                if (markedTargetsOnly && !movedPastShootCap)
+                {
+                    reasonIfCant = TeleportStage.RUSH_NO_SHOOT_REASON;
+                    return false;
+                }
                 if (markedTargetsOnly)
                 {
                     // #436 (from #442): rounded, one space - the raw float read "Moved 11.998999 inches".

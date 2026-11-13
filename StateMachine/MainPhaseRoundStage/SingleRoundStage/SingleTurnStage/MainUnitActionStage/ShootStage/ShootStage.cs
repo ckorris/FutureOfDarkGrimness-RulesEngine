@@ -29,15 +29,17 @@ namespace FDG.Stages
             // #197 P20: re-derive the same narrowing the shoot gate applied. A unit that moved past its
             // advance-and-shoot allowance without Quick Shot of its own only got here because some enemy
             // carries a Quick Shot mark, so it may shoot marked units only.
-            bool overMoveShootCap = contextSelf.HasMoved
-                && !Rules.Dispatch.AircraftRules.IsAircraft(contextSelf.ActivatingUnit.GetValue())
-                && contextSelf.MoveDistance.LessThanOrAlmostEqual(contextSelf.MoveShootAllowance) == false;
+            // #471: a Teleport past 3" is a Rush as well (RushCommitted) - the same narrowing.
+            bool overMoveShootCap = !Rules.Dispatch.AircraftRules.IsAircraft(contextSelf.ActivatingUnit.GetValue())
+                && ((contextSelf.HasMoved
+                        && contextSelf.MoveDistance.LessThanOrAlmostEqual(contextSelf.MoveShootAllowance) == false)
+                    || contextSelf.RushCommitted);
             bool markedTargetsOnly = overMoveShootCap
                 && !Rules.Dispatch.ShootAfterRushRules.CanShootAfterRush(
                     contextSelf.ActivatingUnit.GetValue(), GameContext.RuleEvaluator);
 
             return new CombatActionContext(contextSelf.GameContext, contextSelf.ActivatingUnit,
-                isMelee: false, attackerMoved: contextSelf.HasMoved,
+                isMelee: false, attackerMoved: contextSelf.IsNotHolding,
                 markedTargetsOnly: markedTargetsOnly);
         }
 

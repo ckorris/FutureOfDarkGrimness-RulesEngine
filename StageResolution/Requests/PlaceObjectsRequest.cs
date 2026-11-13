@@ -53,6 +53,29 @@ namespace FDG.StageResolution.Requests
         public float MaxDistanceFromStartInches { get; }
 
         /// <summary>
+        /// #471: when &gt; 0 (and below <see cref="MaxDistanceFromStartInches"/>), the radius a model may be
+        /// placed within at no cost. A placement that puts ANY model past it - still inside the max radius -
+        /// is legal but carries the consequence <see cref="BeyondFreeDistanceNote"/> describes. Teleport 3.6:
+        /// 3" free (Advance/Charge), up to 6" as a Rush. The stage reads the band back off the reply
+        /// (<see cref="PlacementBandRules"/>), so a resolver only has to show it. 0 = one band, no consequence.
+        /// </summary>
+        public float FreeDistanceFromStartInches { get; }
+
+        /// <summary>
+        /// #471: one line, worded by the stage, saying what placing a model past
+        /// <see cref="FreeDistanceFromStartInches"/> costs ("Beyond 3\": a Rush - no shooting or charging this
+        /// activation."). Resolvers show it while any model sits in the outer band. Empty with no free band.
+        /// </summary>
+        public string BeyondFreeDistanceNote { get; }
+
+        /// <summary>
+        /// #471: when non-empty, a placement that uses the outer band may not leave any model inside the
+        /// 1" enemy standoff (<see cref="FDG.Utilities.ForcedChargeUtilities"/>) - the unit would owe a charge
+        /// its Rush forbids. This is the reason a resolver shows for such a spot; the stage rejects it too.
+        /// </summary>
+        public string BeyondFreeDistanceStandoffNote { get; }
+
+        /// <summary>
         /// Whether the resolver should offer a Back button that abandons the placement. True only for
         /// Disembark, an action the player chose from the action menu and can decline before any model is
         /// repositioned. False for placements the player cannot refuse - deployment, Scout, Ambush arrival,
@@ -106,8 +129,13 @@ namespace FDG.StageResolution.Requests
             float maxDistanceFromStartInches = 0f,
             IReadOnlyList<PlacementDisc>? enemyKeepOutDiscs = null,
             IReadOnlyList<PlacementDisc>? enemyDistanceWaiverDiscs = null,
-            string cancelHint = "", string? displayName = null, string enemyKeepOutNote = "")
+            string cancelHint = "", string? displayName = null, string enemyKeepOutNote = "",
+            float freeDistanceFromStartInches = 0f, string beyondFreeDistanceNote = "",
+            string beyondFreeDistanceStandoffNote = "")
         {
+            FreeDistanceFromStartInches = freeDistanceFromStartInches;
+            BeyondFreeDistanceNote = beyondFreeDistanceNote ?? "";
+            BeyondFreeDistanceStandoffNote = beyondFreeDistanceStandoffNote ?? "";
             MaxDistanceFromStartInches = maxDistanceFromStartInches;
             TargetPlayerID = targetPlayerID;
             TaskID = taskID;
@@ -130,10 +158,13 @@ namespace FDG.StageResolution.Requests
             float maxDistanceFromStartInches = 0f,
             IReadOnlyList<PlacementDisc>? enemyKeepOutDiscs = null,
             IReadOnlyList<PlacementDisc>? enemyDistanceWaiverDiscs = null,
-            string cancelHint = "", string? displayName = null, string enemyKeepOutNote = "")
+            string cancelHint = "", string? displayName = null, string enemyKeepOutNote = "",
+            float freeDistanceFromStartInches = 0f, string beyondFreeDistanceNote = "",
+            string beyondFreeDistanceStandoffNote = "")
             : this(targetPlayerID, new TaskID(Guid.NewGuid()), taskName, deploymentZone, modelsToPlace,
                 minDistanceFromEnemiesInches, mustTouchTableEdge, allowCancel, maxDistanceFromStartInches,
-                enemyKeepOutDiscs, enemyDistanceWaiverDiscs, cancelHint, displayName, enemyKeepOutNote)
+                enemyKeepOutDiscs, enemyDistanceWaiverDiscs, cancelHint, displayName, enemyKeepOutNote,
+                freeDistanceFromStartInches, beyondFreeDistanceNote, beyondFreeDistanceStandoffNote)
         {
         }
 

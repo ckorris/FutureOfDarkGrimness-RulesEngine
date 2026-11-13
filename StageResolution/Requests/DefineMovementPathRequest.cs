@@ -101,6 +101,14 @@ namespace FDG.StageResolution.Requests
         /// </summary>
         public string? NoShootAfterMoveRule { get; }
 
+        /// <summary>
+        /// #471: non-null when the unit may not charge after this move (it teleported past 3", a Rush). The
+        /// budgets above then carry no charge-only band, and a path that ends with any model inside an enemy's
+        /// 1" standoff is refused by the stage - the unit would owe a charge it cannot make. The text is the
+        /// reason the movement panels show; null for every ordinary move.
+        /// </summary>
+        public string? NoChargeNote { get; }
+
         [JsonConstructor]
         public DefineMovementPathRequest(PlayerID targetPlayerID, TaskID taskID, string taskName,
             DataBinding<UnitData> unitDataBinding, float maxAdvanceDistance, float maxRushDistance, float maxDistanceInches,
@@ -109,8 +117,9 @@ namespace FDG.StageResolution.Requests
             IReadOnlyList<WeaponRangeOverride>? weaponRangeOverrides = null,
             IReadOnlyList<ModelMoveBudgetInfo>? modelMoveBudgets = null,
             bool allowCancel = false, bool mainActivationMove = false,
-            string? advanceOnlyRule = null, string? noShootAfterMoveRule = null)
+            string? advanceOnlyRule = null, string? noShootAfterMoveRule = null, string? noChargeNote = null)
         {
+            NoChargeNote = noChargeNote;
             TargetPlayerID = targetPlayerID;
             TaskID = taskID;
             TaskName = taskName;
@@ -137,8 +146,9 @@ namespace FDG.StageResolution.Requests
             IReadOnlyList<WeaponRangeOverride>? weaponRangeOverrides = null,
             IReadOnlyList<ModelMoveBudgetInfo>? modelMoveBudgets = null,
             bool allowCancel = false, bool mainActivationMove = false,
-            string? advanceOnlyRule = null, string? noShootAfterMoveRule = null)
+            string? advanceOnlyRule = null, string? noShootAfterMoveRule = null, string? noChargeNote = null)
         {
+            NoChargeNote = noChargeNote;
             TargetPlayerID = targetPlayerID;
             TaskID = new TaskID(Guid.NewGuid());
             TaskName = taskName;

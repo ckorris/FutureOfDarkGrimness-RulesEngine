@@ -43,6 +43,8 @@ namespace FDG.Stages
             "A teleport beyond 3\" can't end within 1\" of an enemy - the unit would have to charge, and a Rush can't.";
         public const string RUSH_NO_CHARGE_REASON = "Teleported beyond 3\" (a Rush) - can't charge.";
         public const string RUSH_NO_SHOOT_REASON = "Teleported beyond 3\" (a Rush) - can't shoot.";
+        public const string RUSH_MOVE_NOTE =
+            "Teleported beyond 3\" (a Rush): no charge, so this move can't end within 1\" of an enemy.";
 
         public StageBinding OnFinished;
 

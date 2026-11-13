@@ -80,6 +80,33 @@ namespace FDG.Utilities
         }
 
         /// <summary>
+        /// #471: where every living model of <paramref name="unit"/> would stand once <paramref name="movements"/>
+        /// resolved - the last waypoint (and facing, when the entry carries facings) for a model with a path, its
+        /// current pose otherwise. The mover side of <see cref="FindContacts"/> for a move that has not been
+        /// executed, shared by the stage's check and the resolvers' preview of it.
+        /// </summary>
+        public static List<StandoffPose> FinalPoses(IUnit unit,
+            IReadOnlyList<StageResolution.Requests.ModelMoveEntry> movements)
+        {
+            var poses = new List<StandoffPose>();
+            foreach (IModel model in unit.Models)
+            {
+                if (!model.GetIsAlive()) continue;
+                Position end = model.Position;
+                Float2 facing = model.Facing;
+                foreach (StageResolution.Requests.ModelMoveEntry entry in movements)
+                {
+                    if (!ReferenceEquals(entry.Model.GetValue(), model) || entry.Positions.Count == 0) continue;
+                    end = entry.Positions[^1];
+                    if (entry.Facings != null && entry.Facings.Count > 0) facing = entry.Facings[^1];
+                    break;
+                }
+                poses.Add(new StandoffPose(end, model.BaseShape, facing));
+            }
+            return poses;
+        }
+
+        /// <summary>
         /// #471: every living on-table model of every unit not allied to <paramref name="activatingPlayer"/>,
         /// as poses - the enemy side of <see cref="FindContacts"/> for a caller that holds hypothetical
         /// positions for its own unit (a placement that has not been applied yet). The same enemy set

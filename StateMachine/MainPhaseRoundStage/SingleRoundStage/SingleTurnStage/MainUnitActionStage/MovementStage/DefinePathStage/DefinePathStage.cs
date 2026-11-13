@@ -4,6 +4,7 @@ using System.Text;
 using FDG.Data;
 using FDG.StageResolution;
 using FDG.StageResolution.Requests;
+using FDG.Utilities;
 
 namespace FDG.Stages
 {
@@ -43,6 +44,9 @@ namespace FDG.Stages
             // reach it. A charge's target isn't pinned until the move ends, so apply the worst case among
             // enemies actually in charge reach — conservative, but never lets an over-long charge through.
             float effectiveCharge = WorstCaseChargeDistance(context);
+            // #471: a unit that may not charge (it teleported past 3", a Rush) has no charge-only reach.
+            string? noChargeNote = context.NoChargeNote;
+            if (noChargeNote != null) effectiveCharge = System.Math.Min(effectiveCharge, context.MaxRushDistance);
             float hardCap = System.Math.Max(context.MaxRushDistance, effectiveCharge);
 
             // #093: per-model budgets so the resolvers can preview/clamp a joined hero's Fast/Slow against
@@ -56,7 +60,7 @@ namespace FDG.Stages
                 if (!model.GetIsAlive()) continue;
                 context.TryGetModelMoveBudget(model, out float advance, out float rush, out float charge);
                 perModelBudgets.Add(new ModelMoveBudgetInfo(model.ID, advance, rush,
-                    System.Math.Max(rush, charge - chargeShrink)));
+                    noChargeNote != null ? rush : System.Math.Max(rush, charge - chargeShrink)));
             }
 
             bool canMoveThroughEnemies = Rules.Dispatch.MovementRuleQueries.CanMoveThroughEnemies(
@@ -83,7 +87,8 @@ namespace FDG.Stages
                 WeaponSightProfileBuilder.For(context.MovingUnit.GetValue(), context.GameContext.RuleEvaluator),
                 canMoveThroughEnemies, ignoresDifficultTerrain, ignoresImpassibleTerrain, BuildRangeOverrides(context),
                 perModelBudgets, allowCancel: true, mainActivationMove: true,
-                advanceOnlyRule: advanceOnlyRule, noShootAfterMoveRule: noShootAfterMoveRule);
+                advanceOnlyRule: advanceOnlyRule, noShootAfterMoveRule: noShootAfterMoveRule,
+                noChargeNote: noChargeNote);
             // Budgets are the same in every attempt's request, so any one of them validates the reply.
             DefineMovementPathRequest budgetSource = BuildRequest();
 
@@ -94,11 +99,11 @@ namespace FDG.Stages
             CancellableResult<List<ModelMoveEntry>> pathResult = await ValidatedRequesting
                 .RequestUntilValid<DefineMovementPathRequest, CancellableResult<List<ModelMoveEntry>>>(
                     context.GameContext, BuildRequest,
-                    reply => reply is Selected<List<ModelMoveEntry>> selected
-                        && !ValidateAgainstBudgets(context, budgetSource, selected.Value, canMoveThroughEnemies,
+                    reply => reply is not Selected<List<ModelMoveEntry>> selected ? null
+                        : !ValidateAgainstBudgets(context, budgetSource, selected.Value, canMoveThroughEnemies,
                             ignoresDifficultTerrain, ignoresImpassibleTerrain, out List<ReasonForInvalidMove> invalidReasons)
-                        ? MovementUtilities.DescribeErrors(invalidReasons)
-                        : null,
+                            ? MovementUtilities.DescribeErrors(invalidReasons)
+                            : EndsWhereItMustChargeButCannot(context, selected.Value),
                     () => new Selected<List<ModelMoveEntry>>(MovementUtilities.HoldInPlace(context.MovingUnit)),
                     context.MovingUnit.GetValue().Name, "stays where it is");
 
@@ -117,6 +122,24 @@ namespace FDG.Stages
             context.SubmitValidPathTemplate(movements);
 
             await OnPathDefined.Activate(context);
+        }
+
+        /// <summary>
+        /// #471: the one end the ordinary validator allows and a no-charge move may not have. Ending inside an
+        /// enemy's 1" standoff is legal for a normal move because the unit then charges (#206); a unit that
+        /// teleported past 3" cannot, so the same end would leave it owing a charge it may not make. Returns the
+        /// reason, or null. Measured over every living model where the reply leaves it - moved or not - exactly
+        /// as the Pass gate will measure it.
+        /// </summary>
+        private static string? EndsWhereItMustChargeButCannot(IMovementActionContext context, List<ModelMoveEntry> movements)
+        {
+            if (context.NoChargeNote == null) return null;
+
+            IUnit unit = context.MovingUnit.GetValue();
+            return ForcedChargeUtilities.FindContacts(ForcedChargeUtilities.FinalPoses(unit, movements),
+                    ForcedChargeUtilities.EnemyPoses(context.GameContext, unit.PlayerID)).Count > 0
+                ? "after a teleport beyond 3\" the unit can't charge, so it can't end within 1\" of an enemy"
+                : null;
         }
 
         /// <summary>

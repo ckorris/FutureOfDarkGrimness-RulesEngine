@@ -31,7 +31,11 @@ namespace FDG.Stages
 
         protected override IMovementActionContext GetNewChildContext(IUnitActionContext contextSelf)
         {
-            return new MovementActionContext(GameContext, contextSelf.ActivatingUnit);
+            return new MovementActionContext(GameContext, contextSelf.ActivatingUnit)
+            {
+                // #471: a Teleport past 3" made this activation a Rush - the Move that follows cannot be a charge.
+                NoChargeNote = contextSelf.RushCommitted ? TeleportStage.RUSH_MOVE_NOTE : null,
+            };
         }
 
         protected override Dictionary<string, Transition> PopulateTransitions(out StageBase<IMovementActionContext> startingChild)

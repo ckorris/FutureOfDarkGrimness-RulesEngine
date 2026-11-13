@@ -189,6 +189,55 @@ namespace FDG.Tests
                 "within 3in it is an Advance/Charge teleport - the charge it now owes is available.");
         }
 
+        // --- the Move that follows a Rush-band teleport ---
+
+        [Test]
+        public async Task MoveAfterARushTeleport_HasNoChargeBand_AndTheRequestSaysWhy()
+        {
+            World world = BuildWorld(start: new Position(10f, 10f), placeAt: new Position(14.5f, 10f));
+            world.Requester.MoveDx = 1f;
+
+            await Teleport(world);
+            await Move(world);
+
+            DefineMovementPathRequest request = world.Requester.LastMove!;
+            Assert.That(request.NoChargeNote, Is.EqualTo(TeleportStage.RUSH_MOVE_NOTE));
+            Assert.That(request.MaxDistanceInches, Is.EqualTo(request.MaxRushDistance).Within(0.001f),
+                "no charge-only reach past the Rush.");
+            Assert.That(world.Model.Position.x, Is.EqualTo(15.5f).Within(0.001f), "an ordinary move still goes through.");
+        }
+
+        [Test]
+        public async Task MoveAfterARushTeleport_EndingWithinOneInchOfAnEnemy_IsRefused_AndTheUnitHolds()
+        {
+            // The move would end 0.3in (base to base) from the enemy: for any other unit that is a charge.
+            World world = BuildWorld(start: new Position(10f, 10f), placeAt: new Position(14.5f, 10f),
+                enemyAt: new Position(20f, 10f));
+            world.Requester.MoveDx = 4.2f;
+
+            await Teleport(world);
+            await Move(world);
+
+            Assert.That(world.Requester.MoveRequests, Is.EqualTo(ValidatedRequesting.MaxAttempts));
+            Assert.That(world.Model.Position.x, Is.EqualTo(14.5f).Within(0.001f),
+                "refused each time, then the unit stays where the teleport left it.");
+        }
+
+        [Test]
+        public async Task Control_MoveAfterAThreeInchTeleport_MayEndInAnEnemysFace_ItCanCharge()
+        {
+            World world = BuildWorld(start: new Position(12f, 10f), placeAt: new Position(14.5f, 10f),
+                enemyAt: new Position(20f, 10f));
+            world.Requester.MoveDx = 4.2f;
+
+            await Teleport(world);
+            await Move(world);
+
+            Assert.That(world.Requester.LastMove!.NoChargeNote, Is.Null);
+            Assert.That(world.Requester.MoveRequests, Is.EqualTo(1));
+            Assert.That(world.Model.Position.x, Is.EqualTo(18.7f).Within(0.001f));
+        }
+
         // --- not Holding ---
 
         [Test]
@@ -309,6 +358,14 @@ namespace FDG.Tests
             await stage.Enter(world.UnitContext);
         }
 
+        private static async Task Move(World world)
+        {
+            var movement = new MovementStage(world.Context, new NoOpLayer<IUnitActionContext>());
+            movement.BackToChooseAction.Bind("backToChooseAction");
+            movement.OnFinishedMovement.Bind("finishedMovement");
+            await movement.Enter(world.UnitContext);
+        }
+
         private static async Task<ChooseActionRequest> DriveChooseAction(World world)
         {
             var stage = new ChooseActionStage(world.Context, new NoOpLayer<IUnitActionContext>());
@@ -336,8 +393,8 @@ namespace FDG.Tests
             return _store.GetDataBinding<UnitData>(_store.Create(unit));
         }
 
-        /// <summary>Places every model at one spot (every time it is asked) and answers the action menu with
-        /// Pass, recording both requests.</summary>
+        /// <summary>Places every model at one spot (every time it is asked), moves it MoveDx along +x when a Move
+        /// is asked for, and answers the action menu with Pass - recording each request.</summary>
         private sealed class ScriptedRequester : IPlayerRequestByID
         {
             private readonly Position _placeAt;
@@ -347,6 +404,11 @@ namespace FDG.Tests
             public PlaceObjectsRequest<ModelData>? LastPlacement { get; private set; }
             public int PlacementRequests { get; private set; }
             public ChooseActionRequest? LastMenu { get; private set; }
+
+            /// <summary>How far along +x every model is moved when a Move is asked for.</summary>
+            public float MoveDx { get; set; }
+            public DefineMovementPathRequest? LastMove { get; private set; }
+            public int MoveRequests { get; private set; }
 
             public Task<TReply> RequestDecision<TRequest, TReply>(TRequest request)
                 where TRequest : IStageTaskRequest<TReply>
@@ -359,6 +421,18 @@ namespace FDG.Tests
                         .Select(binding => new PlacedObjectEntry<ModelData>(binding, _placeAt))
                         .ToList();
                     return Task.FromResult((TReply)(object)new Selected<List<PlacedObjectEntry<ModelData>>>(placements));
+                }
+                if (request is DefineMovementPathRequest move)
+                {
+                    LastMove = move;
+                    MoveRequests++;
+                    List<ModelMoveEntry> entries = move.UnitDataBinding.GetValue().ModelBindings
+                        .Select(model => new ModelMoveEntry(model, new List<Position>
+                        {
+                            new Position(model.GetValue().Position.x + MoveDx, model.GetValue().Position.z),
+                        }))
+                        .ToList();
+                    return Task.FromResult((TReply)(object)new Selected<List<ModelMoveEntry>>(entries));
                 }
                 if (request is ChooseActionRequest menu)
                 {

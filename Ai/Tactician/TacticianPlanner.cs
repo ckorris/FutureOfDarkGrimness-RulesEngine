@@ -70,6 +70,7 @@ namespace FDG.Ai.Tactician
         // above; the search's scratch planner begins an activation per unit it enumerates.
         private readonly Dictionary<DataReference, EnemyFacts> _enemyFacts = new();
         private readonly Dictionary<DataReference, MeleeEstimate> _meleeSelfVsEnemy = new();
+        private readonly Dictionary<DataReference, float> _meleeResult = new(); // #474 phase 3a
         // #442: the enemy's charge into us is keyed by its launch distance too (half-inch buckets), because the
         // "charged from over 6"" arms (a Changebound defender, a Ferocious charger) depend on where the endpoint is.
         // #474: an interval memo like _shotEstimates - the charge-origin distance is read only through threshold
@@ -323,6 +324,7 @@ namespace FDG.Ai.Tactician
             _enemyRoutes.Clear();
             _enemyFacts.Clear();
             _meleeSelfVsEnemy.Clear();
+            _meleeResult.Clear();
             _meleeEnemyVsSelf.Clear();
             _chargeOrigins.Clear();
             _shotEstimates.Clear();
@@ -1061,10 +1063,12 @@ namespace FDG.Ai.Tactician
                     // A5-8 (Chris): a landed charge also degrades the target's next volley (it
                     // still shoots on its own activation - with fewer guns and chargers in the
                     // way), so tying up a shooter earns a tarpit bonus on top of the exchange.
+                    // #474 phase 3a: and its RESULT - the loser's Morale Test (Rout at half strength, else Shaken).
                     offense = Math.Max(offense,
                         ValueFraction(melee.AttackerAttack.ExpectedWounds, enemy)
                         - ValueFraction(melee.DefenderReturn.ExpectedWounds, self)
-                        + TacticianWeights.ChargeTarpitPerWound * TacticalAnalysis.RangedOutputWounds(enemy));
+                        + TacticianWeights.ChargeTarpitPerWound * TacticalAnalysis.RangedOutputWounds(enemy)
+                        + MeleeResultValue(enemyBinding));
                 }
                 else if (CanShootAfter(candidate))
                 {
@@ -1848,6 +1852,93 @@ namespace FDG.Ai.Tactician
             Math.Max(0f, centroidDistance - TacticalAnalysis.Spread(_activeUnit!.GetValue())
                 - TacticalAnalysis.Spread(enemyBinding.GetValue()));
 
+        // --- #474 phase 3a: the melee RESULT ------------------------------------------------------------
+
+        /// <summary>Standard normal CDF (Abramowitz-Stegun 7.1.26 for erf, absolute error under 1.5e-7).</summary>
+        internal static float NormalCdf(float z)
+        {
+            float x = MathF.Abs(z) / MathF.Sqrt(2f);
+            float t = 1f / (1f + 0.3275911f * x);
+            float erf = 1f - ((((1.061405429f * t - 1.453152027f) * t + 1.421413741f) * t - 0.284496736f) * t
+                + 0.254829592f) * t * MathF.Exp(-x * x);
+            return z >= 0f ? 0.5f * (1f + erf) : 0.5f * (1f - erf);
+        }
+
+        /// <summary>
+        /// Chance a side WINS the melee comparison, from the expected margin in its favour (the engine's own
+        /// comparison, Fear and earlier wounds included) and the two expected wound totals. The totals are
+        /// counts, so their spread is taken as Poisson-like (variance = mean) and "wins" needs the margin to
+        /// clear half a wound - a tie tests nobody. Two units that barely scratch each other mostly tie; a
+        /// Fear(2) unit in the same fight mostly wins.
+        /// </summary>
+        internal static float MeleeWinChance(float marginInFavour, float woundsDealt, float woundsTaken) =>
+            NormalCdf((marginInFavour - 0.5f) / MathF.Sqrt(Math.Max(0.05f, woundsDealt + woundsTaken)));
+
+        /// <summary>Wounds that leave <paramref name="unit"/> at half strength or less by
+        /// <see cref="IUnitExtensions.GetIsAtHalfStrength(IUnit)"/>'s rule (models for a multi-model unit, wounds
+        /// for a single model); 0 when it already is. Models are taken to fall at the unit's average wounds per
+        /// living model.</summary>
+        internal static float WoundsToHalfStrength(IUnit unit)
+        {
+            if (unit.GetIsAtHalfStrength()) return 0f;
+            if (unit.Models.Count == 1) return Math.Max(0f, unit.RemainingWounds - unit.MaxWounds / 2f);
+            int living = unit.Models.Count(model => model.GetIsAlive());
+            if (living == 0) return 0f;
+            int toFall = living - unit.Models.Count / 2;
+            return toFall * unit.RemainingWounds / living;
+        }
+
+        /// <summary>
+        /// What losing a melee costs <paramref name="loser"/>, as a share of its CURRENT value, when it takes
+        /// <paramref name="woundsTaken"/> in the exchange and passes the test with <paramref name="passChance"/>:
+        /// a failed test removes what the wounds left of it (Rout, at half strength or less) or leaves that
+        /// remainder Shaken. Nothing when the wounds destroy it outright - the exchange already paid for all of it.
+        /// </summary>
+        internal static float MeleeLossShare(IUnit loser, float woundsTaken, float passChance)
+        {
+            float rest = 1f - woundsTaken / Math.Max(1f, loser.RemainingWounds);
+            if (rest <= 0f) return 0f;
+            float toHalf = WoundsToHalfStrength(loser);
+            float halfChance = toHalf <= 0f ? 1f
+                : NormalCdf((woundsTaken - toHalf + 0.5f) / MathF.Sqrt(Math.Max(0.05f, woundsTaken)));
+            return (1f - passChance) * rest * (halfChance + (1f - halfChance) * TacticianWeights.ShakenValue);
+        }
+
+        // The result of OUR charge on this enemy, in ValueFraction units: what its failed test is worth to us,
+        // less what ours would cost. One evaluation per enemy per activation.
+        private float MeleeResultValue(DataBinding<UnitData> enemyBinding)
+        {
+            if (TacticianWeights.MeleeResult == 0f) return 0f;
+            if (_meleeResult.TryGetValue(enemyBinding.Reference, out float cached)) return cached;
+
+            UnitData self = _activeUnit!.GetValue();
+            UnitData enemy = enemyBinding.GetValue();
+            MeleeEstimate melee = MeleeSelfVs(enemyBinding);
+            float dealt = melee.AttackerAttack.ExpectedWounds;
+            float taken = melee.DefenderReturn.ExpectedWounds;
+            float margin = melee.ExpectedWoundsMargin;
+
+            float value = 0f;
+            float win = MeleeWinChance(margin, dealt, taken);
+            if (win > 0.001f)
+            {
+                float pass = TacticalAnalysis.MoralePassChance(_tableState, _evaluator, enemy,
+                    Rules.Foundation.EMoraleTestCause.Melee, chargedFromInches: ChargeOriginTo(enemyBinding));
+                value += win * MeleeLossShare(enemy, dealt, pass) * TacticalAnalysis.UnitValue(enemy) / 100f;
+            }
+            float lose = MeleeWinChance(-margin, dealt, taken);
+            if (lose > 0.001f)
+            {
+                float pass = TacticalAnalysis.MoralePassChance(_tableState, _evaluator, self,
+                    Rules.Foundation.EMoraleTestCause.Melee);
+                value -= lose * MeleeLossShare(self, taken, pass) * TacticalAnalysis.UnitValue(self) / 100f;
+            }
+
+            value *= TacticianWeights.MeleeResult;
+            _meleeResult[enemyBinding.Reference] = value;
+            return value;
+        }
+
         private (float Margin, float Reach) MeleeApproachAgainst(DataBinding<UnitData> enemyBinding)
         {
             if (_meleeApproach.TryGetValue(enemyBinding.Reference, out (float, float) cached))
@@ -1856,9 +1947,11 @@ namespace FDG.Ai.Tactician
             UnitData self = _activeUnit!.GetValue();
             UnitData enemy = enemyBinding.GetValue();
             MeleeEstimate melee = MeleeSelfVs(enemyBinding);
+            // #474 phase 3a: the fight a unit walks toward is the fight the charge candidate will price.
             (float, float) result = (
                 ValueFraction(melee.AttackerAttack.ExpectedWounds, enemy)
-                    - ValueFraction(melee.DefenderReturn.ExpectedWounds, self),
+                    - ValueFraction(melee.DefenderReturn.ExpectedWounds, self)
+                    + MeleeResultValue(enemyBinding),
                 MovementRuleQueries.EffectiveChargeDistanceAgainst(self, enemy,
                     BudgetsOf(_activeUnit!).Charge, _evaluator));
             _meleeApproach[enemyBinding.Reference] = result;

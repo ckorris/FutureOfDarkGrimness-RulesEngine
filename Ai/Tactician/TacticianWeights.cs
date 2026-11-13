@@ -256,6 +256,25 @@ namespace FDG.Ai.Tactician
         // because the argmax already weighs the charge against its own Hold/shoot candidates.
         public static float ChargeTarpitPerWound = 0.04f;
 
+        // ADDED 2026-11-12 (#474 phase 3a - mechanisms before weights, Chris): a charge was worth the wounds
+        // exchanged and nothing else. The melee's RESULT was never priced: the side that took more wounds
+        // (3.6: wounds taken this activation, the enemy's Fear counted) tests Morale, and a failure Routs a unit
+        // at half strength or less - the whole remainder is removed - or leaves it Shaken. CombatMath has
+        // carried the comparison since #419 (MeleeEstimate.ExpectedWoundsMargin) and TacticalAnalysis the pass
+        // chance since #442; nothing read them for a decision.
+        // MeleeResult scales the term (0 = the pre-3a scorer). The term is
+        //   P(we win) x P(enemy fails) x enemy's remaining value x (P(half strength) + P(not) x ShakenValue)
+        // minus the mirror for losing, in the same value-fraction units as the wound exchange.
+        // SHIPPED OFF (0). Measured at 1.0 on the scorer-only instrument (live Tactician vs the frozen one, 64
+        // pairings x 20, same seeds): 51.2% against 52.1% with it off - no gain, inside the noise (SE 1.2). It
+        // changes the top candidate in 20 of 899 sampled unit-positions. Rules-correct, not shown to help; it
+        // stays a knob for the weight pass and is not a default until a bench says so.
+        public static float MeleeResult = 0f;
+        // What Shaken costs a unit, as a share of its remaining value: its next activation is spent
+        // recovering and it holds no marker meanwhile, but it is still on the table. A first estimate
+        // (one activation of the three or so a unit has left mid-game), not a measured one.
+        public static float ShakenValue = 0.35f;
+
         // A5-8 (Chris): Ambush arrivals aim BEHIND a vulnerable enemy unit, not at a marker -
         // "in real games they'll always pop up right behind a unit that they'll do lots of
         // damage to". Strike when the best victim is worth at least this much gross damage

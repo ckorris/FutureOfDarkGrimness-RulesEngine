@@ -71,6 +71,7 @@ namespace FDG.Ai.Tactician
         private readonly Dictionary<DataReference, EnemyFacts> _enemyFacts = new();
         private readonly Dictionary<DataReference, MeleeEstimate> _meleeSelfVsEnemy = new();
         private readonly Dictionary<DataReference, float> _meleeResult = new(); // #474 phase 3a
+        private readonly Dictionary<DataReference, List<(float Low, float High, float Pass)>> _shotMoralePass = new(); // 3c
         // #442: the enemy's charge into us is keyed by its launch distance too (half-inch buckets), because the
         // "charged from over 6"" arms (a Changebound defender, a Ferocious charger) depend on where the endpoint is.
         // #474: an interval memo like _shotEstimates - the charge-origin distance is read only through threshold
@@ -325,6 +326,7 @@ namespace FDG.Ai.Tactician
             _enemyFacts.Clear();
             _meleeSelfVsEnemy.Clear();
             _meleeResult.Clear();
+            _shotMoralePass.Clear();
             _meleeEnemyVsSelf.Clear();
             _chargeOrigins.Clear();
             _shotEstimates.Clear();
@@ -1094,7 +1096,15 @@ namespace FDG.Ai.Tactician
                     float volley = ValueFraction(shot.ExpectedWounds, enemy) - ValueFraction(shot.ExpectedSelfWounds, self);
                     // The per-model pass is only paid for when the range gate left something to scale.
                     if (shot.ExpectedWounds > 0f)
-                        volley *= FireShare(enemyBinding, end.x - now.x, end.z - now.z, attackerMoved);
+                    {
+                        float share = FireShare(enemyBinding, end.x - now.x, end.z - now.z, attackerMoved);
+                        volley *= share;
+                        // #474 phase 3c: and the Morale Test the volley forces at half strength.
+                        if (TacticianWeights.ShootingMorale != 0f && share > 0f)
+                            volley += TacticianWeights.ShootingMorale * ShootingBreakShare(enemy,
+                                    shot.ExpectedWounds * share, ShotMoralePass(enemyBinding, Math.Max(1f, endDistance)))
+                                * TacticalAnalysis.UnitValue(enemy) / 100f;
+                    }
                     offense = Math.Max(offense, volley);
                 }
 
@@ -1901,7 +1911,58 @@ namespace FDG.Ai.Tactician
             float toHalf = WoundsToHalfStrength(loser);
             float halfChance = toHalf <= 0f ? 1f
                 : NormalCdf((woundsTaken - toHalf + 0.5f) / MathF.Sqrt(Math.Max(0.05f, woundsTaken)));
-            return (1f - passChance) * rest * (halfChance + (1f - halfChance) * TacticianWeights.ShakenValue);
+            // A unit that is ALREADY Shaken loses nothing more by being Shaken again - only the Rout counts.
+            float shaken = loser.Tokens.HasToken(TokenType.Shaken) ? 0f : TacticianWeights.ShakenValue;
+            return (1f - passChance) * rest * (halfChance + (1f - halfChance) * shaken);
+        }
+
+        /// <summary>
+        /// #474 phase 3c: what the shooting Morale Test is worth against <paramref name="target"/>, as a share of
+        /// its current value, for a volley expected to deal <paramref name="wounds"/>: the test is due only when
+        /// the wounds leave it at half strength or less (and it took some), and a failure Shakes what is left.
+        /// Nothing against a unit already Shaken, or one the volley destroys.
+        /// </summary>
+        internal static float ShootingBreakShare(IUnit target, float wounds, float passChance)
+        {
+            if (wounds <= 0f || target.Tokens.HasToken(TokenType.Shaken)) return 0f;
+            float rest = 1f - wounds / Math.Max(1f, target.RemainingWounds);
+            if (rest <= 0f) return 0f;
+            float toHalf = WoundsToHalfStrength(target);
+            float testChance = toHalf <= 0f
+                ? 1f - MathF.Exp(-wounds) // already at half: any wound brings the test
+                : NormalCdf((wounds - toHalf + 0.5f) / MathF.Sqrt(Math.Max(0.05f, wounds)));
+            return testChance * (1f - passChance) * rest * TacticianWeights.ShakenValue;
+        }
+
+        // The enemy's chance to pass a shooting Morale Test when shot from `distance`. A pass chance reads the
+        // distance only through "shot from over X" arms, so it is constant between two thresholds - the same
+        // interval memo as the shot estimates (DistanceThresholdProbe's contract).
+        private float ShotMoralePass(DataBinding<UnitData> enemyBinding, float distance)
+        {
+            if (!_shotMoralePass.TryGetValue(enemyBinding.Reference, out List<(float Low, float High, float Pass)>? intervals))
+                _shotMoralePass[enemyBinding.Reference] = intervals = new List<(float, float, float)>(2);
+            foreach ((float Low, float High, float Pass) interval in intervals)
+                if (distance > interval.Low && distance <= interval.High) return interval.Pass;
+
+            _shotThresholds.Clear();
+            List<float>? previous = DistanceThresholdProbe.Begin(_shotThresholds);
+            float pass;
+            try
+            {
+                pass = TacticalAnalysis.MoralePassChance(_tableState, _evaluator, enemyBinding.GetValue(),
+                    Rules.Foundation.EMoraleTestCause.Shooting, shotFromInches: distance);
+            }
+            finally { DistanceThresholdProbe.End(previous); }
+
+            float low = float.NegativeInfinity, high = float.PositiveInfinity;
+            foreach (float threshold in _shotThresholds)
+            {
+                if (float.IsNaN(threshold)) continue;
+                if (threshold < distance) low = Math.Max(low, threshold);
+                else high = Math.Min(high, threshold);
+            }
+            intervals.Add((low, high, pass));
+            return pass;
         }
 
         // The result of OUR charge on this enemy, in ValueFraction units: what its failed test is worth to us,

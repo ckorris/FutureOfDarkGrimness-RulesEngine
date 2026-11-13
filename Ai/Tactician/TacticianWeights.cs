@@ -275,6 +275,13 @@ namespace FDG.Ai.Tactician
         // (one activation of the three or so a unit has left mid-game), not a measured one.
         public static float ShakenValue = 0.35f;
 
+        // ADDED 2026-11-13 (#474 phase 3c): the shooting Morale Test in a VOLLEY's value. A unit left at half
+        // strength or less by shooting tests, and a failure Shakes it. Target choice has priced that since A4-3
+        // (MoraleBreakBonus); the move / action scorer never did, so "which volley, from where" was decided on
+        // wounds alone. The term is P(at half after the volley) x P(fails) x remainder x ShakenValue, added to
+        // the volley. 0 = the scorer without it.
+        public static float ShootingMorale = 0f;
+
         // ADDED 2026-11-12 (#474 phase 3d). A SWITCH, not a weight (a float only so --weights can flip it):
         // above 0 the Tactician's evaluator carries a rule resolver and so reads rules a unit holds through a
         // RuleGrant token - an aura's Regeneration, a spell's buff or debuff - in every estimate. 0 is the bare

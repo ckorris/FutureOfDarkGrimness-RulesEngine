@@ -29,5 +29,12 @@ namespace FDG.Ai
         /// head to head against it in one game. Never offered in the lobby; temporary.
         /// </summary>
         StrategistV1,
+        /// <summary>
+        /// Lab-only (#474): the Tactician of the same frozen copy - the pre-retune scorer and
+        /// generator with no search on top. Live Tactician vs this is the scorer measured on its own
+        /// (seconds per game, so thousands of games), free of the search-speed side of a scorer
+        /// change. Never offered in the lobby; temporary, like <see cref="StrategistV1"/>.
+        /// </summary>
+        TacticianV1,
     }
 }

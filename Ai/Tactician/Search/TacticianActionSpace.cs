@@ -121,8 +121,12 @@ namespace FDG.Ai.Tactician.Search
             // establishes first.
             scratch.Planner.BeginActivation(binding);
             var candidatesTiming = SearchTiming.Start();
+            // #474: pruned by the planner's score within each family (the scorer's best always survives);
+            // the scores are kept so the kept candidates are not scored twice below.
+            var ranked = new Dictionary<MacroAction, float>(ReferenceEqualityComparer.Instance);
             List<MacroAction> candidates = MacroActionGenerator.Enumerate(scratch.Evaluator, scratch.Table,
-                binding, _options.CandidateBudget, scratch.SeeThroughFriendlyUnits);
+                binding, _options.CandidateBudget, scratch.SeeThroughFriendlyUnits,
+                rank: c => ranked[c] = scratch.Planner.Score(c));
             SearchTiming.Stop(SearchTiming.Stage.Candidates, candidatesTiming);
             List<string> offered = OfferableActions(self, scratch.Evaluator);
 
@@ -157,7 +161,8 @@ namespace FDG.Ai.Tactician.Search
                 }
                 if (action == null) continue;
                 var scoreTiming = SearchTiming.Start();
-                float score = scratch.Planner.Score(candidate);
+                float score = ranked.TryGetValue(candidate, out float rankedScore)
+                    ? rankedScore : scratch.Planner.Score(candidate);
                 SearchTiming.Stop(SearchTiming.Stage.Scoring, scoreTiming);
                 plan.Add((candidate, action, score, plan.Count));
             }

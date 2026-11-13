@@ -156,6 +156,7 @@ namespace FDG.Ai.Tactician
             {
                 float reach = RangeRuleQueries.EffectiveRange(
                     attacker.GetValue(), weapon, defender.GetValue(), evaluator);
+                DistanceThresholdProbe.Note(reach); // #474: the estimate's own distance gate (see the probe's contract)
                 if (reach < context.DistanceInches) continue;
 
                 // #363: terrain between the two positions scales every weapon that needs a lane -
@@ -446,7 +447,7 @@ namespace FDG.Ai.Tactician
 
             // --- DetermineHitRollStage mirror. (Not mirrored: ClaimTargetMarks - claiming mutates tokens. #442:
             // granted hit buffs and the Target/Spotter/Tag markers ARE mirrored now, read with PeekNet / counts.)
-            NoteIf(def.Tokens.GetAllTokens(TokenType.Mark).Any(),
+            NoteIf(def.Tokens.HasToken(TokenType.Mark),
                 "defender carries Mark tokens: unpriced (claiming them mutates state)", notes);
 
             // #191 search perf pass 5: the defender's living models once per volley (three dispatches

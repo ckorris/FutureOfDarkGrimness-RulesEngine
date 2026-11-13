@@ -70,6 +70,10 @@ namespace FDG.Ai
                     return Frozen.V1.FrozenProfileFactory.BuildRegistry(EAiProfile.Strategist, tableState,
                         playerID, out _, seed, slotID, decisionLog, seeThroughFriendlyUnits,
                         Frozen.V1.FrozenProfileFactory.ConvertBudget(searchBudget ?? DefaultSearchBudget));
+                case EAiProfile.TacticianV1:
+                    // #474: the frozen copy's Tactician - the pre-retune scorer with no search on top.
+                    return Frozen.V1.FrozenProfileFactory.BuildRegistry(EAiProfile.Tactician, tableState,
+                        playerID, out _, seed, slotID, decisionLog, seeThroughFriendlyUnits);
                 case EAiProfile.Gunline:
                     return Gunline.GunlineResolverRegistryFactory.Build(tableState, playerID, seed, slotID, decisionLog);
                 default:

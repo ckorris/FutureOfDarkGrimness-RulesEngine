@@ -72,7 +72,11 @@ namespace FDG.Ai.Tactician
         private readonly Dictionary<DataReference, MeleeEstimate> _meleeSelfVsEnemy = new();
         // #442: the enemy's charge into us is keyed by its launch distance too (half-inch buckets), because the
         // "charged from over 6"" arms (a Changebound defender, a Ferocious charger) depend on where the endpoint is.
-        private readonly Dictionary<(DataReference Enemy, int HalfInches), MeleeEstimate> _meleeEnemyVsSelf = new();
+        // #474: an interval memo like _shotEstimates - the charge-origin distance is read only through threshold
+        // comparisons ("charged from over 6 inches"), so one estimate answers for the whole span between two.
+        private readonly Dictionary<DataReference, List<MeleeInterval>> _meleeEnemyVsSelf = new();
+
+        private readonly record struct MeleeInterval(float Low, float High, MeleeEstimate Estimate);
         // #442: base-to-base distance from the active unit (its transport while embarked) to each enemy at
         // activation START - the engine's charge-origin snapshot (UnitActionContext.SnapshotDistancesToEnemies).
         // Survives the activation-start move's memo reset, since the engine measured before that move too.
@@ -84,9 +88,27 @@ namespace FDG.Ai.Tactician
         // function of the two units' state and the context, and unit state is frozen for the same window
         // the pass-6 memos rely on, so identical keys give identical answers. Whether that repeats often
         // enough to pay is measured, not assumed - see the ledger.
-        private readonly Dictionary<ShotKey, AttackEstimate> _shotEstimates = new();
+        //
+        // #474: measured at 7% hits - 30 endpoints are 30 distances. But the estimate reads its distance only
+        // through strict comparisons against thresholds (a reach, half a range, a rule's "over 9 inches"), so it
+        // is constant between two neighbouring thresholds. The key therefore carries everything BUT the
+        // distance, and each entry is an interval (Low, High] with its answer: the thresholds the computation
+        // actually consulted bracket the distance it ran at (DistanceThresholdProbe).
+        private readonly Dictionary<ShotKey, List<ShotInterval>> _shotEstimates = new();
 
-        private readonly record struct ShotKey(DataReference Enemy, bool Incoming, AttackContext Context);
+        private readonly record struct ShotKey(DataReference Enemy, bool Incoming, bool AttackerMoved,
+            bool DefenderInCover, bool IsMelee, bool IsCharging, float SightFactor, float ChargeOriginInches,
+            bool? DefenderMoved);
+
+        private readonly record struct ShotInterval(float Low, float High, AttackEstimate Estimate);
+
+        private readonly List<float> _shotThresholds = new();
+
+        /// <summary>
+        /// #474 test hook: recompute every interval-memo hit and throw if the direct answer differs - the check
+        /// that every reader of an attack's distance honours <see cref="DistanceThresholdProbe"/>'s contract.
+        /// </summary>
+        internal static bool VerifyShotMemo = Environment.GetEnvironmentVariable("FDG_VERIFY_SHOT_MEMO") == "1";
 
         private readonly record struct EnemyFacts(Position Centroid, bool HasMelee, float Advance, float ThreatReach);
 
@@ -111,6 +133,8 @@ namespace FDG.Ai.Tactician
         // #363: terrain snapshot for the offense term's sight-line test - the scorer must not
         // credit a volley the shoot stage will refuse (Blocking wall between endpoint and enemy).
         private List<ITerrain>? _terrainSnapshot;
+        private float? _routeBaseRadius;
+        private List<DataBinding<UnitData>>? _scoreEnemies;
         // #384: the game's see-through-allies setting, and (when OFF - official rules) the lane
         // tests' extra blockers: other friendly units' bases, which the shoot stage will count.
         // Enemy bases stay out of the approximation (#363). Cached like _terrainSnapshot.
@@ -313,6 +337,8 @@ namespace FDG.Ai.Tactician
             _drainTarget = null;
             _advanceLanes = null;
             _terrainSnapshot = null;
+            _routeBaseRadius = null;
+            _scoreEnemies = null;
             _sightSnapshot = null;
             _fireBlockerSet = null;
             _fireBlockers.Clear();
@@ -393,8 +419,10 @@ namespace FDG.Ai.Tactician
                 return null;
             }
 
+            // #474: the pruning ranks within a family by this score, so the best candidate always survives.
+            var ranked = new Dictionary<MacroAction, float>(ReferenceEqualityComparer.Instance);
             List<MacroAction> candidates = MacroActionGenerator.Enumerate(_evaluator, _tableState, _activeUnit,
-                seeThroughFriendlyUnits: _seeThroughFriendlyUnits);
+                seeThroughFriendlyUnits: _seeThroughFriendlyUnits, rank: c => ranked[c] = Score(c));
             MacroAction? best = null;
             string? bestAction = null;
             float bestScore = float.NegativeInfinity;
@@ -406,7 +434,7 @@ namespace FDG.Ai.Tactician
                 string? action = ActionNameFor(candidate, validOptions);
                 if (action == null) continue; // not executable under the currently valid actions
 
-                float score = Score(candidate);
+                float score = ranked.TryGetValue(candidate, out float rankedScore) ? rankedScore : Score(candidate);
                 scored?.Add((candidate, action, score));
                 if (score > bestScore)
                 {
@@ -607,11 +635,12 @@ namespace FDG.Ai.Tactician
             if (best == null)
             {
                 float bestScore = float.NegativeInfinity;
+                var ranked = new Dictionary<MacroAction, float>(ReferenceEqualityComparer.Instance);
                 foreach (MacroAction candidate in MacroActionGenerator.Enumerate(_evaluator, _tableState,
-                    _activeUnit, seeThroughFriendlyUnits: _seeThroughFriendlyUnits))
+                    _activeUnit, seeThroughFriendlyUnits: _seeThroughFriendlyUnits, rank: c => ranked[c] = Score(c)))
                 {
                     if (ActionNameFor(candidate, PrePlanOptions) == null) continue;
-                    float score = Score(candidate);
+                    float score = ranked.TryGetValue(candidate, out float rankedScore) ? rankedScore : Score(candidate);
                     if (score > bestScore)
                     {
                         bestScore = score;
@@ -1012,7 +1041,7 @@ namespace FDG.Ai.Tactician
             // #459: does this candidate move the unit at all? MovementStage stamps MovedThisRound only for a path
             // longer than 0" (#333 / #425 D4), so a Hold and a zero-length plan both leave the unit "unmoved".
             bool candidateMoves = candidate.Intent != EMacroIntent.Hold && Distance(now, end) > 0.0001f;
-            foreach (DataBinding<UnitData> enemyBinding in EnemyBindings(self.PlayerID))
+            foreach (DataBinding<UnitData> enemyBinding in ScoreEnemies(self.PlayerID))
             {
                 UnitData enemy = enemyBinding.GetValue();
                 EnemyFacts facts = FactsOf(enemyBinding);
@@ -1281,27 +1310,32 @@ namespace FDG.Ai.Tactician
             float coverShare = (shootingTotal > 0f ? shootingBlocked / shootingTotal : 0f)
                              - (meleeTotal > 0f ? meleeReaching / meleeTotal : 0f);
 
-            float substantive =
-                   TacticianWeights.MoveDamage * offense
-                 - riskScale * TacticianWeights.MoveRetaliation * retaliation
-                 - riskScale * TacticianWeights.MoveProjectedThreat * projectedThreat
-                 + TacticianWeights.MoveFiringPosition * firingPosition
-                 + TacticianWeights.MoveCoverHabit * coverShare
-                 + objectiveScale * urgency * TacticianWeights.MoveObjective * objectiveDelta
-                 // A5-8: the gradient is deadline-scaled per objective INSIDE ObjectiveApproach.
-                 + objectiveScale * TacticianWeights.MoveObjectiveApproach * objectiveApproach
-                 + TacticianWeights.MoveApproach * approach
-                 + TacticianWeights.MoveScreen * screenValue
-                 // #359: ending on the advance lane of a friendly that has not activated yet is
-                 // the wall the rear ranks halve their moves against; clearing it is what the M13
-                 // SideStep candidates are for. Endpoint-only, so it compares candidates - the
-                 // screen credit and marker deltas above outbid it whenever standing is real work.
-                 - TacticianWeights.MoveLaneBlock * LaneBlockValue(end)
-                 // #442 (#446): ending in Dangerous terrain costs a full-pool test (one die per wound to destroy the
-                 // unit, each 1 a wound) at the START of the next activation - a certain cost, so it is not
-                 // posture-scaled, and (#466) priced at its own weight rather than the discounted retaliation
-                 // one: the enemy may not shoot, the mire always bites. Flying / Aircraft are exempt.
-                 - TacticianWeights.MoveDangerousTerrain * DangerousEndCost(candidate);
+            // #474: each weighted, signed term is named so `fdglab analyze --terms` can print why a candidate
+            // scored what it did (LastScoreTerms). The sum is evaluated in the original order.
+            float offenseTerm = TacticianWeights.MoveDamage * offense;
+            float retaliationTerm = -(riskScale * TacticianWeights.MoveRetaliation * retaliation);
+            float projectedThreatTerm = -(riskScale * TacticianWeights.MoveProjectedThreat * projectedThreat);
+            float firingPositionTerm = TacticianWeights.MoveFiringPosition * firingPosition;
+            float coverTerm = TacticianWeights.MoveCoverHabit * coverShare;
+            float objectiveTerm = objectiveScale * urgency * TacticianWeights.MoveObjective * objectiveDelta;
+            // A5-8: the gradient is deadline-scaled per objective INSIDE ObjectiveApproach.
+            float objectiveApproachTerm = objectiveScale * TacticianWeights.MoveObjectiveApproach * objectiveApproach;
+            float approachTerm = TacticianWeights.MoveApproach * approach;
+            float screenTerm = TacticianWeights.MoveScreen * screenValue;
+            // #359: ending on the advance lane of a friendly that has not activated yet is
+            // the wall the rear ranks halve their moves against; clearing it is what the M13
+            // SideStep candidates are for. Endpoint-only, so it compares candidates - the
+            // screen credit and marker deltas above outbid it whenever standing is real work.
+            float laneBlockTerm = -(TacticianWeights.MoveLaneBlock * LaneBlockValue(end));
+            // #442 (#446): ending in Dangerous terrain costs a full-pool test (one die per wound to destroy the
+            // unit, each 1 a wound) at the START of the next activation - a certain cost, so it is not
+            // posture-scaled, and (#466) priced at its own weight rather than the discounted retaliation
+            // one: the enemy may not shoot, the mire always bites. Flying / Aircraft are exempt.
+            float dangerousTerm = -(TacticianWeights.MoveDangerousTerrain * DangerousEndCost(candidate));
+
+            float substantive = offenseTerm + retaliationTerm + projectedThreatTerm + firingPositionTerm
+                 + coverTerm + objectiveTerm + objectiveApproachTerm + approachTerm + screenTerm
+                 + laneBlockTerm + dangerousTerm;
 
             // #264 issue 2: the reachable bonus is a TIE-BREAK between candidates that are already
             // worth something ("if two plans are worth the same, take the one that actually gets
@@ -1310,8 +1344,23 @@ namespace FDG.Ai.Tactician
             // real detour's substantive terms could not match, so it decided WHICH bad candidate
             // won and a walled unit rushed backwards to the table edge.
             bool tieBreak = candidate.Feasibility == EFeasibility.Reachable && substantive > 0f;
-            return substantive + (tieBreak ? TacticianWeights.MoveReachableBonus : 0f);
+            float reachableTerm = tieBreak ? TacticianWeights.MoveReachableBonus : 0f;
+            LastScoreTerms = new ScoreTerms(offenseTerm, retaliationTerm, projectedThreatTerm, firingPositionTerm,
+                coverTerm, objectiveTerm, objectiveApproachTerm, approachTerm, screenTerm, laneBlockTerm,
+                dangerousTerm, reachableTerm);
+            return substantive + reachableTerm;
         }
+
+        /// <summary>
+        /// #474: the weighted, signed terms of one <see cref="Score"/> call - they sum to the score. A
+        /// diagnostic for <c>fdglab analyze --terms</c>; nothing in play reads it.
+        /// </summary>
+        public readonly record struct ScoreTerms(float Offense, float Retaliation, float ProjectedThreat,
+            float FiringPosition, float Cover, float Objective, float ObjectiveApproach, float Approach,
+            float Screen, float LaneBlock, float Dangerous, float ReachableBonus);
+
+        /// <summary>The terms of the most recent <see cref="Score"/> call on this planner (#474).</summary>
+        public ScoreTerms LastScoreTerms { get; private set; }
 
         /// <summary>
         /// #389 option 2: how much of a forecast threat to charge when its band edge is overshot
@@ -1515,13 +1564,8 @@ namespace FDG.Ai.Tactician
         private (List<Position> Route, List<ITerrain> Terrain, float BaseRadius) RouteToObjective(
             Position now, Position marker)
         {
-            var terrain = _tableState.Terrain.Objects.ToList();
-            List<IModel> alive = _activeUnit!.GetValue().Models.Where(m => m.GetIsAlive()).ToList();
-            // #361: circumscribed - the gradient must route with the same clearance the move
-            // planner does (see MovementPlanner.TerrainClearanceRadius), or the score steers
-            // toward corridors the candidates cannot take.
-            float baseRadius = alive.Count == 0
-                ? 0.5f : alive.Max(m => m.BaseShape.CircumscribedRadiusInches);
+            List<ITerrain> terrain = TerrainSnapshot();
+            float baseRadius = RouteBaseRadius();
 
             (float X, float Z) key = (marker.x, marker.z);
             if (!_objectiveRoutes.TryGetValue(key, out List<Position>? route))
@@ -1540,11 +1584,9 @@ namespace FDG.Ai.Tactician
         private (List<Position> Route, List<ITerrain> Terrain, float BaseRadius) RouteToEnemy(
             Position now, DataBinding<UnitData> enemyBinding, Position enemyPos)
         {
-            var terrain = _tableState.Terrain.Objects.ToList();
-            List<IModel> alive = _activeUnit!.GetValue().Models.Where(m => m.GetIsAlive()).ToList();
-            // #361: circumscribed, same rationale as RouteToObjective.
-            float baseRadius = alive.Count == 0
-                ? 0.5f : alive.Max(m => m.BaseShape.CircumscribedRadiusInches);
+            // #474 perf: asked per candidate x enemy; the terrain list and the radius are the activation's.
+            List<ITerrain> terrain = TerrainSnapshot();
+            float baseRadius = RouteBaseRadius();
 
             if (!_enemyRoutes.TryGetValue(enemyBinding.Reference, out List<Position>? route))
             {
@@ -1637,16 +1679,100 @@ namespace FDG.Ai.Tactician
         private AttackEstimate ShotEstimate(DataBinding<UnitData> attacker, DataBinding<UnitData> defender,
             DataBinding<UnitData> enemyBinding, bool incoming, AttackContext context)
         {
-            var key = new ShotKey(enemyBinding.Reference, incoming, context);
-            if (_shotEstimates.TryGetValue(key, out AttackEstimate? cached))
+            // #474 perf: beyond the shooter's longest effective range every weapon batch fails the estimate's own
+            // range gate (the same comparison, per weapon), so the answer is Zero without walking the batches.
+            // The memo below keys on the exact distance and so almost never hits (7% measured); this does.
+            float longest = incoming ? EnemyMaxRangeAgainstUs(enemyBinding) : OurMaxRangeAgainst(enemyBinding);
+            if (longest < context.DistanceInches) return AttackEstimate.Zero;
+
+            float distance = context.DistanceInches;
+            var key = new ShotKey(enemyBinding.Reference, incoming, context.AttackerMoved, context.DefenderInCover,
+                context.IsMelee, context.IsCharging, context.SightFactor, context.ChargeOriginInches,
+                context.DefenderMoved);
+            if (!_shotEstimates.TryGetValue(key, out List<ShotInterval>? intervals))
+                _shotEstimates[key] = intervals = new List<ShotInterval>(4);
+            foreach (ShotInterval interval in intervals)
             {
-                Search.SearchTiming.Note("shot memo hit");
-                return cached;
+                if (distance > interval.Low && distance <= interval.High)
+                {
+                    Search.SearchTiming.Note("shot memo hit");
+                    if (VerifyShotMemo) VerifyShotInterval(attacker, defender, context, interval);
+                    return interval.Estimate;
+                }
             }
             Search.SearchTiming.Note("shot memo miss");
-            AttackEstimate estimate = CombatMath.EstimateShooting(_evaluator, attacker, defender, context);
-            _shotEstimates[key] = estimate;
+
+            // Compute at this distance, recording every threshold it was compared against. The answer holds for
+            // (the largest threshold below the distance, the smallest threshold at or above it]: each comparison
+            // is "distance > T", and inside that interval every one of them answers as it did here.
+            _shotThresholds.Clear();
+            List<float>? previous = DistanceThresholdProbe.Begin(_shotThresholds);
+            AttackEstimate estimate;
+            try { estimate = CombatMath.EstimateShooting(_evaluator, attacker, defender, context); }
+            finally { DistanceThresholdProbe.End(previous); }
+
+            float low = float.NegativeInfinity, high = float.PositiveInfinity;
+            foreach (float threshold in _shotThresholds)
+            {
+                if (float.IsNaN(threshold)) continue;
+                if (threshold < distance) low = Math.Max(low, threshold);
+                else high = Math.Min(high, threshold);
+            }
+            intervals.Add(new ShotInterval(low, high, estimate));
             return estimate;
+        }
+
+        /// <summary>#474: interval-memo answers that differed from a direct estimate, process-wide (verify mode only).</summary>
+        internal static int MemoMismatches;
+
+        // Counted and written to stderr as well as thrown: a resolver's caller may catch and fall back, and a
+        // verify run must not be able to pass by swallowing the evidence.
+        private static InvalidOperationException MemoMismatch(string message)
+        {
+            Interlocked.Increment(ref MemoMismatches);
+            Console.Error.WriteLine("MEMO MISMATCH " + message);
+            return new InvalidOperationException(message);
+        }
+
+        private void VerifyMeleeInterval(DataBinding<UnitData> enemyBinding, float origin, MeleeInterval interval)
+        {
+            MeleeEstimate direct = CombatMath.EstimateMelee(_evaluator, enemyBinding, _activeUnit!,
+                chargeOriginInches: origin);
+            MeleeEstimate memo = interval.Estimate;
+            if (direct.AttackerAttack.ExpectedWounds != memo.AttackerAttack.ExpectedWounds
+                || direct.DefenderReturn.ExpectedWounds != memo.DefenderReturn.ExpectedWounds
+                || direct.AttackerAttack.ExpectedCountedWounds != memo.AttackerAttack.ExpectedCountedWounds
+                || direct.DefenderReturn.ExpectedCountedWounds != memo.DefenderReturn.ExpectedCountedWounds
+                || direct.DefenderStrikesFirst != memo.DefenderStrikesFirst
+                || direct.AttackerFearBonus != memo.AttackerFearBonus
+                || direct.DefenderFearBonus != memo.DefenderFearBonus)
+            {
+                throw MemoMismatch(
+                    $"#474 melee memo: {enemyBinding.GetValue().Name} charging from {origin}\" answered " +
+                    $"{memo.AttackerAttack.ExpectedWounds} from the interval ({interval.Low}, {interval.High}] but " +
+                    $"computes {direct.AttackerAttack.ExpectedWounds} - some reader of the charge-origin distance does " +
+                    "not report its threshold to DistanceThresholdProbe.");
+            }
+        }
+
+        private void VerifyShotInterval(DataBinding<UnitData> attacker, DataBinding<UnitData> defender,
+            AttackContext context, ShotInterval interval)
+        {
+            AttackEstimate direct = CombatMath.EstimateShooting(_evaluator, attacker, defender, context);
+            AttackEstimate memo = interval.Estimate;
+            if (direct.ExpectedWounds != memo.ExpectedWounds
+                || direct.ExpectedWoundsUncapped != memo.ExpectedWoundsUncapped
+                || direct.ExpectedKills != memo.ExpectedKills
+                || direct.DestroysUnit != memo.DestroysUnit
+                || direct.ExpectedCountedWounds != memo.ExpectedCountedWounds
+                || direct.ExpectedSelfWounds != memo.ExpectedSelfWounds)
+            {
+                throw MemoMismatch(
+                    $"#474 shot memo: {attacker.GetValue().Name} -> {defender.GetValue().Name} at " +
+                    $"{context.DistanceInches}\" answered {memo.ExpectedWounds} from the interval " +
+                    $"({interval.Low}, {interval.High}] but computes {direct.ExpectedWounds} - some reader of the " +
+                    "attack distance does not report its threshold to DistanceThresholdProbe.");
+            }
         }
 
         // #442: our charge into this enemy is launched from where we stand at activation start.
@@ -1662,12 +1788,36 @@ namespace FDG.Ai.Tactician
         // The enemy charging us from <paramref name="chargeOriginInches"/> (0 = launch distance ignored).
         private MeleeEstimate MeleeEnemyVs(DataBinding<UnitData> enemyBinding, float chargeOriginInches)
         {
-            int halfInches = (int)MathF.Round(Math.Max(0f, chargeOriginInches) * 2f);
-            var key = (enemyBinding.Reference, halfInches);
-            if (_meleeEnemyVsSelf.TryGetValue(key, out MeleeEstimate cached)) return cached;
-            MeleeEstimate melee = CombatMath.EstimateMelee(_evaluator, enemyBinding, _activeUnit!,
-                chargeOriginInches: halfInches / 2f);
-            _meleeEnemyVsSelf[key] = melee;
+            // The origin stays quantised to half inches, as it always was; the memo then answers per interval.
+            float origin = (int)MathF.Round(Math.Max(0f, chargeOriginInches) * 2f) / 2f;
+            if (!_meleeEnemyVsSelf.TryGetValue(enemyBinding.Reference, out List<MeleeInterval>? intervals))
+                _meleeEnemyVsSelf[enemyBinding.Reference] = intervals = new List<MeleeInterval>(2);
+            foreach (MeleeInterval interval in intervals)
+            {
+                if (origin > interval.Low && origin <= interval.High)
+                {
+                    if (VerifyShotMemo) VerifyMeleeInterval(enemyBinding, origin, interval);
+                    return interval.Estimate;
+                }
+            }
+
+            _shotThresholds.Clear();
+            List<float>? previous = DistanceThresholdProbe.Begin(_shotThresholds);
+            MeleeEstimate melee;
+            try
+            {
+                melee = CombatMath.EstimateMelee(_evaluator, enemyBinding, _activeUnit!, chargeOriginInches: origin);
+            }
+            finally { DistanceThresholdProbe.End(previous); }
+
+            float low = float.NegativeInfinity, high = float.PositiveInfinity;
+            foreach (float threshold in _shotThresholds)
+            {
+                if (float.IsNaN(threshold)) continue;
+                if (threshold < origin) low = Math.Max(low, threshold);
+                else high = Math.Min(high, threshold);
+            }
+            intervals.Add(new MeleeInterval(low, high, melee));
             return melee;
         }
 
@@ -2132,6 +2282,29 @@ namespace FDG.Ai.Tactician
         // (Grounded Speed) so the planner's numbers match the move resolver's.
         private List<ITerrain> TerrainSnapshot() =>
             _terrainSnapshot ??= _tableState.Terrain.Objects.ToList();
+
+        // #361: the CIRCUMSCRIBED radius of the active unit's largest living base - the gradient must route with
+        // the same clearance the move planner does (see MovementPlanner.TerrainClearanceRadius), or the score
+        // steers toward corridors the candidates cannot take. Once per activation (#474 perf).
+        private float RouteBaseRadius()
+        {
+            if (_routeBaseRadius.HasValue) return _routeBaseRadius.Value;
+            float radius = 0f;
+            bool any = false;
+            foreach (IModel model in _activeUnit!.GetValue().Models)
+            {
+                if (!model.GetIsAlive()) continue;
+                any = true;
+                radius = Math.Max(radius, model.BaseShape.CircumscribedRadiusInches);
+            }
+            _routeBaseRadius = any ? radius : 0.5f;
+            return _routeBaseRadius.Value;
+        }
+
+        // #474 perf: the enemies Score walks, listed once per activation. The walk filters every enemy unit
+        // through its token list (on the battlefield?) and Score runs ~30 times per decision on a frozen board.
+        private List<DataBinding<UnitData>> ScoreEnemies(PlayerID us) =>
+            _scoreEnemies ??= EnemyBindings(us).ToList();
 
         // #442 (#446): the expected wounds of the "activates in Dangerous terrain" test (WoundsToDestroy / 6) as a
         // value fraction, when the candidate leaves the unit standing in a Dangerous piece; 0 otherwise.

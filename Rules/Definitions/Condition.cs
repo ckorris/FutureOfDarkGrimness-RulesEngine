@@ -386,6 +386,7 @@ public abstract record Condition
     {
         protected override bool EvaluateCore(IHasDistance context)
         {
+            DistanceThresholdProbe.Note(DistanceInches); // #474: see DistanceThresholdProbe's contract
             return context.DistanceInches > DistanceInches;
         }
     }
@@ -409,6 +410,7 @@ public abstract record Condition
     {
         protected override bool EvaluateCore(IHasAttackOriginDistance context)
         {
+            DistanceThresholdProbe.Note(DistanceInches); // #474: see DistanceThresholdProbe's contract
             return context.AttackOriginDistanceInches > DistanceInches;
         }
     }
@@ -418,9 +420,14 @@ public abstract record Condition
     /// was a shot from over <paramref name="shootInches"/> or a charge from over <paramref name="chargeInches"/>
     /// (both strictly over; an absent kind of attack is never over anything).
     /// </summary>
-    private static bool ShotOrChargedFromOver(IHasShootChargeDistance context, float shootInches, float chargeInches) =>
-        (context.ShootingDistanceInches is float shot && shot > shootInches)
-        || (context.ChargeDistanceInches is float charge && charge > chargeInches);
+    private static bool ShotOrChargedFromOver(IHasShootChargeDistance context, float shootInches, float chargeInches)
+    {
+        // #474: see DistanceThresholdProbe's contract. Both are noted - an extra threshold only narrows an interval.
+        DistanceThresholdProbe.Note(shootInches);
+        DistanceThresholdProbe.Note(chargeInches);
+        return (context.ShootingDistanceInches is float shot && shot > shootInches)
+            || (context.ChargeDistanceInches is float charge && charge > chargeInches);
+    }
 
     /// <summary>
     /// #432 (Actor seat): true when the BEARER is attacking from over the given distance - shooting enemies over
@@ -587,6 +594,7 @@ public abstract record Condition
             }
 
             float range = invocation.Weapon?.RangeInches ?? 0f;
+            DistanceThresholdProbe.Note(range / 2f); // #474: see DistanceThresholdProbe's contract
             return range > 0f && distance.DistanceInches > range / 2f;
         }
     }

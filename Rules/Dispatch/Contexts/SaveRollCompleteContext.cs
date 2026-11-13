@@ -50,7 +50,15 @@ namespace FDG.Rules.Dispatch.Contexts
         // is the charge. A spell's wounds are not a shooting attack.
         public float? ShootingDistanceInches => IsMelee || IsSpell ? null : DistanceInches;
 
-        public float? ChargeDistanceInches => IsMelee && ChargeOriginDistanceInches > 0f ? ChargeOriginDistanceInches : null;
+        public float? ChargeDistanceInches
+        {
+            get
+            {
+                // #474: a branch on the launch distance - reported like every other (DistanceThresholdProbe's contract).
+                if (IsMelee) DistanceThresholdProbe.Note(0f);
+                return IsMelee && ChargeOriginDistanceInches > 0f ? ChargeOriginDistanceInches : null;
+            }
+        }
 
         public IReadOnlyList<ITerrain> Terrain => TerrainPieces ?? Array.Empty<ITerrain>();
     }

@@ -45,6 +45,19 @@ namespace FDG.Tests
         }
 
         [Test]
+        public void TacticianV1Profile_BuildsARegistry_AndHandsBackNoLivePlanner()
+        {
+            GameDataStore store = GameDataStore.GameDataStoreBuilder.GetDefault();
+            var tableState = new TableState(store);
+
+            var registry = AiProfileFactory.BuildRegistry(EAiProfile.TacticianV1, tableState,
+                new PlayerID(Guid.NewGuid()), out FDG.Ai.Tactician.TacticianPlanner? livePlanner, seed: 1);
+
+            Assert.That(registry, Is.Not.Null);
+            Assert.That(livePlanner, Is.Null, "nothing live drives a frozen bot");
+        }
+
+        [Test]
         public void FrozenWeights_AreNotTheLiveWeights()
         {
             float live = FDG.Ai.Tactician.TacticianWeights.MoveObjective;

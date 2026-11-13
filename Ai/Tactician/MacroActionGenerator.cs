@@ -14,8 +14,8 @@ namespace FDG.Ai.Tactician
     /// (an objective, a range band, a lane midpoint), every move is produced by the MovementPlanner
     /// ladder and is therefore one the engine accepts (G3).
     /// <para>
-    /// Pruning is diversity-preserving (Appendix A generator rule): the budget ranks candidates by
-    /// simple goal-progress WITHIN a family, but at least one feasible candidate of every family
+    /// Pruning is diversity-preserving (Appendix A generator rule): the budget ranks candidates
+    /// WITHIN a family (by the caller's ranker - the planner's score, #474), but at least one feasible candidate of every family
     /// survives, and nothing is pruned purely by immediate expected value - sacrificial plays (fatigue
     /// bait, throwaway blocks) must reach search. Sub-slice note: M11 MoveToCast / M12 DeliverCargo
     /// land with A3c-2 (they need the casting/transport queries).
@@ -73,7 +73,7 @@ namespace FDG.Ai.Tactician
 
         public static List<MacroAction> Enumerate(RuleEvaluator evaluator, ITableState tableState,
             DataBinding<UnitData> unit, int candidateBudget = DefaultCandidateBudget,
-            bool seeThroughFriendlyUnits = false)
+            bool seeThroughFriendlyUnits = false, Func<MacroAction, float>? rank = null)
         {
             var __probe = global::FDG.Ai.Tactician.Search.SearchTiming.Start();
             try
@@ -442,9 +442,65 @@ namespace FDG.Ai.Tactician
                 }
             }
 
-            return PruneWithDiversity(candidates, candidateBudget);
-        }
+            // #474: twins are folded only when something has to be cut anyway. Under the budget the list goes
+            // out as generated, every family under its own label (the generator tests read those).
+            if (candidates.Count > candidateBudget) candidates = DistinctPlays(candidates);
+            return PruneWithDiversity(candidates, candidateBudget, rank);
+            }
             finally { global::FDG.Ai.Tactician.Search.SearchTiming.Stop(global::FDG.Ai.Tactician.Search.SearchTiming.Stage.Enumerate, __probe); }
+        }
+
+        /// <summary>
+        /// #474: one candidate per PLAY. Two candidates are the same play when the engine would execute them
+        /// identically - same action type, same per-model paths - whatever goal produced them: far markers in
+        /// one direction clip to the same stub, three enemies in one transport give three identical approaches.
+        /// After selection only the move and the action type are used (the target is scoring bookkeeping), so a
+        /// twin is a wasted budget slot - and, ranked by score, twins land next to each other at the top, where
+        /// the search's narrow widening opens the same move twice (measured before this: the two best kept
+        /// candidates were one play in 11% of 899 unit-positions). A Charge keeps its target in the key: the
+        /// exchange it is scored on is that enemy's. Among twins the best feasibility class survives (it carries
+        /// the reachable tie-break), then the first generated.
+        /// </summary>
+        private static List<MacroAction> DistinctPlays(List<MacroAction> candidates)
+        {
+            var slotOf = new Dictionary<long, int>(candidates.Count);
+            var distinct = new List<MacroAction>(candidates.Count);
+            foreach (MacroAction candidate in candidates)
+            {
+                long key = PlayKey(candidate);
+                if (!slotOf.TryGetValue(key, out int slot))
+                {
+                    slotOf[key] = distinct.Count;
+                    distinct.Add(candidate);
+                }
+                else if (FeasibilityRank(candidate) > FeasibilityRank(distinct[slot]))
+                {
+                    distinct[slot] = candidate;
+                }
+            }
+            return distinct;
+        }
+
+        private static long PlayKey(MacroAction candidate)
+        {
+            unchecked
+            {
+                ulong hash = 14695981039346656037UL;
+                void Mix(long value) => hash = (hash ^ (ulong)value) * 1099511628211UL;
+                Mix((long)candidate.ActionType);
+                if (candidate.ActionType == EActionType.Charge && candidate.TargetEnemy != null)
+                    Mix(System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(candidate.TargetEnemy));
+                foreach (ModelMoveEntry entry in candidate.Move)
+                {
+                    Mix(entry.Positions.Count);
+                    foreach (Position point in entry.Positions)
+                    {
+                        Mix((long)MathF.Round(point.x * 100f));
+                        Mix((long)MathF.Round(point.z * 100f));
+                    }
+                }
+                return (long)hash;
+            }
         }
 
         // M15 goal search (#466). Slack added to each base's radius so the moved unit lands clear of the
@@ -766,15 +822,31 @@ namespace FDG.Ai.Tactician
         }
 
         /// <summary>
-        /// Diversity-preserving pruning (Appendix A): rank by goal progress WITHIN each family, then
-        /// round-robin across families so every feasible family keeps at least one candidate before
-        /// any family gets its second. Never ranks across families by value - that is search's job.
+        /// Diversity-preserving pruning (Appendix A): rank WITHIN each family, then round-robin across
+        /// families so every feasible family keeps at least one candidate before any family gets its
+        /// second. Never ranks across families by value - that is search's job.
+        /// <para>
+        /// #474: the within-family order is the caller's <paramref name="rank"/> (the planner's score)
+        /// when one is given. Without it the order is the feasibility class and then GENERATION order -
+        /// table order for objectives, unit value for enemies - so with five markers and a budget that
+        /// gives most families one or two slots, which objective run survived had nothing to do with
+        /// which marker was worth running at. Measured on 78 replay positions: the generator made 37
+        /// candidates on average, kept 16, and in 16 positions the best-scoring candidate was among the
+        /// ones dropped. Ranked by score, each family's best survives round 0, so the scorer's top
+        /// candidate can never be pruned; the one-per-family guarantee is untouched, so a sacrificial
+        /// play still reaches search as its family's representative.
+        /// </para>
         /// </summary>
-        private static List<MacroAction> PruneWithDiversity(List<MacroAction> candidates, int budget)
+        private static List<MacroAction> PruneWithDiversity(List<MacroAction> candidates, int budget,
+            Func<MacroAction, float>? rank = null)
         {
+            // Nothing to cut: keep generation order and spare the caller's ranker a pass.
+            if (rank != null && candidates.Count <= budget) rank = null;
             var byFamily = candidates
                 .GroupBy(c => c.Intent)
-                .Select(g => g.OrderByDescending(FeasibilityRank).ToList())
+                .Select(g => rank != null
+                    ? g.OrderByDescending(rank).ToList()
+                    : g.OrderByDescending(FeasibilityRank).ToList())
                 .ToList();
 
             var kept = new List<MacroAction>();

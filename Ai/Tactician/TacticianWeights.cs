@@ -77,6 +77,12 @@ namespace FDG.Ai.Tactician
         // above any single model's gun. A fifth of this when another allied unit also stands there.
         public static float WoundObjectiveHold = 15f;
 
+        // EXPOSED 2026-11-12 (#474, early-round objective pull): the intercept of the round scaling the
+        // objective terms share - urgency = Base + (1 - Base) * round/totalRounds before the final round,
+        // 1.3 in it. 0.55 is the #191 A5-4 value (0.66 in round 1 of 4); a constant until now, so the
+        // tuner could not ask whether early rounds undervalue the markers.
+        public static float ObjectiveUrgencyBase = 0.55f;
+
         // --- Action + movement choice (A4-2) --------------------------------------------------------
         // score = MoveDamage * (value-weighted damage from the endpoint; melee margin for charges)
         //       - MoveRetaliation * (best value-weighted damage an enemy can put on the endpoint)

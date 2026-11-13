@@ -162,6 +162,28 @@ namespace FDG.Tests
         }
 
         [Test]
+        public void ObjectiveUrgency_BaseWeight_SetsTheEarlyRounds_NotTheFinalOne()
+        {
+            // #474: the intercept is a weight now. Shipped 0.55 -> 0.6625 in round 1 of 4 (unchanged).
+            float shipped = TacticianWeights.ObjectiveUrgencyBase;
+            try
+            {
+                Assert.That(shipped, Is.EqualTo(0.55f));
+                Assert.That(TacticianPlanner.ObjectiveUrgency(1, 4), Is.EqualTo(0.6625f).Within(0.0001f));
+
+                TacticianWeights.ObjectiveUrgencyBase = 1f;
+                Assert.That(TacticianPlanner.ObjectiveUrgency(1, 4), Is.EqualTo(1f).Within(0.0001f));
+                Assert.That(TacticianPlanner.ObjectiveUrgency(3, 4), Is.EqualTo(1f).Within(0.0001f));
+                Assert.That(TacticianPlanner.ObjectiveUrgency(4, 4), Is.EqualTo(1.3f).Within(0.0001f),
+                    "the final round's value is not the weight's to move");
+            }
+            finally
+            {
+                TacticianWeights.ObjectiveUrgencyBase = shipped;
+            }
+        }
+
+        [Test]
         public void NoScreenIsThrown_ForAWardThatWinsTheExchange()
         {
             // A5-4b: the ward's threat is the exchange MARGIN - a counter-wall of blades that eats

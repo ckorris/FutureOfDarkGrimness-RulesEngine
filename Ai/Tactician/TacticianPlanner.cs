@@ -1377,7 +1377,8 @@ namespace FDG.Ai.Tactician
         internal static float ObjectiveUrgency(int round, int totalRounds)
         {
             float t = (float)round / Math.Max(1, totalRounds);
-            return t >= 1f ? 1.3f : 0.55f + 0.45f * t;
+            float floor = TacticianWeights.ObjectiveUrgencyBase;
+            return t >= 1f ? 1.3f : floor + (1f - floor) * t;
         }
 
         // A5-4: credit for interposing on the lane between the biggest melee threat and our most

@@ -296,6 +296,17 @@ namespace FDG.Ai.Tactician
         // per decision.
         public static float ReadGrantedRules = 1f;
 
+        // ADDED 2026-11-13 (#474 phase 3e). A SWITCH like the one above. Above 0 the Tactician AIMS a free move
+        // that comes after its attack (Harassing: up to 3" after shooting or melee, in either role): the best
+        // standing position within the move's reach by the scorer's positional terms, or no move when nothing
+        // beats where it stands. 0 hands the move to the solo-rules fallback, which mostly declined it - a
+        // Dark Elf army was offered ~22 of these a game and used almost none.
+        // SHIPPED OFF (0). Measured on (Dark Elves piloted vs the frozen Tactician, 8 opponents x 60 games, same
+        // seeds): 57.7% against 57.1% off; per-seed difference +0.6, SE 2.2 over 30 seeds - nothing visible. The
+        // bot now USES the move (28 of 29 offers in two games) but where the positional score sends it is not
+        // shown to be better than standing still. Not a default until a bench says so.
+        public static float PostAttackMove = 0f;
+
         // A5-8 (Chris): Ambush arrivals aim BEHIND a vulnerable enemy unit, not at a marker -
         // "in real games they'll always pop up right behind a unit that they'll do lots of
         // damage to". Strike when the best victim is worth at least this much gross damage

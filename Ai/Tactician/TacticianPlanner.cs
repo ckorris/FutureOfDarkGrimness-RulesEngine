@@ -309,6 +309,7 @@ namespace FDG.Ai.Tactician
         {
             _activeUnit = unit;
             _plan = null;
+            _attackChosen = false;
             LastMacroLabel = null;
             LastAction = null;
             LastMacro = null;
@@ -360,6 +361,18 @@ namespace FDG.Ai.Tactician
         /// the caller then falls back to solo behavior, never faulting the stage (G3).
         /// </summary>
         public string? ChooseAction(IReadOnlyList<string> validOptions)
+        {
+            string? action = ChooseActionCore(validOptions);
+            // #474 phase 3e: every entry is seen here (the first decision and the re-entries after a move), so
+            // this is where the planner learns its unit has gone on to attack - what a post-attack move waits for.
+            if (action == ChooseActionStage.SHOOT_CHOICE_NAME || action == ChooseActionStage.CHARGE_CHOICE_NAME)
+                _attackChosen = true;
+            return action;
+        }
+
+        private bool _attackChosen;
+
+        private string? ChooseActionCore(IReadOnlyList<string> validOptions)
         {
             var __probe = global::FDG.Ai.Tactician.Search.SearchTiming.Start();
             try
@@ -671,6 +684,87 @@ namespace FDG.Ai.Tactician
             _decisionLog?.Invoke($"activation-start move {unit.GetValue().Name}: toward " +
                 $"({best.ProjectedCentroid.x:F1},{best.ProjectedCentroid.z:F1}) [{best.Intent}]");
             return (ETriggeredMoveAim.Toward, best.ProjectedCentroid);
+        }
+
+        private const int PostAttackDirections = 16;
+        private const float PostAttackMinGain = 0.01f;
+
+        /// <summary>
+        /// #474 phase 3e: where to spend a free move that comes AFTER the unit's attack (Harassing - up to 3" after
+        /// shooting, or after a melee in either role). The attack is over, so every endpoint is scored as a move
+        /// that shoots nothing: what is left of <see cref="Score"/> is where the unit STANDS - markers held or
+        /// approached, what can shoot or charge it there, cover, next round's firing position. Sixteen directions
+        /// at full reach plus the straight line to each marker, against standing still.
+        /// <para>Returns null when the planner has no claim (not our unit's finished attack - the caller keeps its
+        /// fallback), an empty list when nothing beats staying by <see cref="PostAttackMinGain"/>, otherwise the
+        /// better endpoints, best first.</para>
+        /// </summary>
+        public List<Position>? AimPostAttackMove(DataBinding<UnitData> unit, float maxInches)
+        {
+            if (TacticianWeights.PostAttackMove <= 0f || maxInches <= 0.05f) return null;
+            UnitData self = unit.GetValue();
+            if (!self.GetIsAlive() || !self.GetIsOnBattlefield()) return null;
+            bool active = _activeUnit != null
+                && (ReferenceEquals(unit, _activeUnit) || unit.Reference.Equals(_activeUnit.Reference));
+            // Our active unit: only once it has attacked (a free move BEFORE the shot would be aimed blind to the
+            // shot). Any other unit of ours is here because a melee it was charged in has just ended.
+            if (active && !_attackChosen) return null;
+
+            // The board has changed since this activation's memos were built (the move, the casualties), and a
+            // charged unit was never the active one: score on a fresh activation frame, then put back what the
+            // rest of the activation and the exporter read.
+            DataBinding<UnitData>? savedActive = _activeUnit;
+            var savedPlan = _plan;
+            string? savedLabel = LastMacroLabel, savedAction = LastAction;
+            MacroAction? savedMacro = LastMacro;
+            int savedCasts = _castAttempts;
+            bool savedAttack = _attackChosen;
+            try
+            {
+                BeginActivation(unit);
+                Position here = Centroid(self);
+                MacroAction Standing(Position at) => new(EMacroIntent.SideStep, "post-attack", EActionType.Rush,
+                    new List<ModelMoveEntry>(), EFeasibility.Reachable, at);
+
+                float stay = Score(Standing(here));
+                var better = new List<(Position Goal, float Score)>();
+                void Consider(Position goal)
+                {
+                    float score = Score(Standing(goal));
+                    if (score > stay + PostAttackMinGain) better.Add((goal, score));
+                }
+                for (int i = 0; i < PostAttackDirections; i++)
+                {
+                    float angle = MathF.Tau * i / PostAttackDirections;
+                    Consider(new Position(here.x + MathF.Cos(angle) * maxInches, here.z + MathF.Sin(angle) * maxInches));
+                }
+                foreach (ObjectiveProjection projection in Projections())
+                {
+                    Position marker = projection.Objective.Position;
+                    float gap = Distance(here, marker);
+                    if (gap < 0.25f) continue;
+                    float step = Math.Min(maxInches, gap);
+                    Consider(new Position(here.x + (marker.x - here.x) / gap * step,
+                        here.z + (marker.z - here.z) / gap * step));
+                }
+
+                better.Sort((a, b) => b.Score.CompareTo(a.Score));
+                _decisionLog?.Invoke(better.Count == 0
+                    ? $"post-attack move {self.Name}: stay ({stay:F3})"
+                    : $"post-attack move {self.Name}: ({better[0].Goal.x:F1},{better[0].Goal.z:F1}) " +
+                      $"{better[0].Score:F3} over staying {stay:F3}");
+                return better.Select(b => b.Goal).ToList();
+            }
+            finally
+            {
+                BeginActivation(savedActive ?? unit); // nothing memoised on the pre-move board survives
+                _plan = savedPlan;
+                LastMacroLabel = savedLabel;
+                LastAction = savedAction;
+                LastMacro = savedMacro;
+                _castAttempts = savedCasts;
+                _attackChosen = savedAttack;
+            }
         }
 
         // --- #442 (#429): Spell Drain -----------------------------------------------------------------

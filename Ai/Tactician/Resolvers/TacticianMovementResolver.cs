@@ -41,6 +41,9 @@ namespace FDG.Ai.Tactician.Resolvers
             {
                 CancellableResult<List<ModelMoveEntry>>? aimed = ResolveActivationStartMove(request, tactician);
                 if (aimed != null) return Task.FromResult(aimed);
+                // #474 phase 3e: a free move AFTER the attack (Harassing) is aimed too, not left to the solo bot.
+                aimed = ResolvePostAttackMove(request, tactician);
+                if (aimed != null) return Task.FromResult(aimed);
             }
 
             List<ModelMoveEntry>? planned = _planner.TakePlannedMove(request.UnitDataBinding);
@@ -96,8 +99,41 @@ namespace FDG.Ai.Tactician.Resolvers
             if (kind == TacticianPlanner.ETriggeredMoveAim.NoClaim) return null;
             if (kind == TacticianPlanner.ETriggeredMoveAim.Stay) return new Cancelled<List<ModelMoveEntry>>();
 
+            List<ModelMoveEntry>? best = BuildMoveToward(request, goal);
+            if (best == null)
+            {
+                _log?.Invoke($"activation-start move {unit.GetValue().Name}: declined (no legal move toward the plan)");
+                return new Cancelled<List<ModelMoveEntry>>();
+            }
+            return new Selected<List<ModelMoveEntry>>(best);
+        }
+
+        // #474 phase 3e. Null: not a post-attack move the planner will aim (the solo fallback keeps it). Otherwise the
+        // first of the planner's endpoints - best first, each better than standing still - that survives the engine's
+        // own validation, or the legal decline when none does or nothing beats staying.
+        private CancellableResult<List<ModelMoveEntry>>? ResolvePostAttackMove(DefineMovementPathRequest request,
+            TacticianPlanner tactician)
+        {
+            DataBinding<UnitData> unit = request.UnitDataBinding;
+            List<Position>? goals = tactician.AimPostAttackMove(unit, Math.Max(0f, request.MaxDistanceInches - 0.001f));
+            if (goals == null) return null;
+            foreach (Position goal in goals)
+            {
+                List<ModelMoveEntry>? move = BuildMoveToward(request, goal);
+                if (move == null) continue;
+                _log?.Invoke($"post-attack move {unit.GetValue().Name}: toward ({goal.x:F1},{goal.z:F1})");
+                return new Selected<List<ModelMoveEntry>>(move);
+            }
+            _log?.Invoke($"post-attack move {unit.GetValue().Name}: stay ({goals.Count} better endpoint(s), none legal)");
+            return new Cancelled<List<ModelMoveEntry>>();
+        }
+
+        // The legal move that closes the most distance to `goal` within this request's budgets, or null.
+        private List<ModelMoveEntry>? BuildMoveToward(DefineMovementPathRequest request, Position goal)
+        {
+            DataBinding<UnitData> unit = request.UnitDataBinding;
             var living = unit.GetValue().ModelBindings.Where(mb => mb.GetValue().GetIsAlive()).ToList();
-            if (living.Count == 0) return new Cancelled<List<ModelMoveEntry>>();
+            if (living.Count == 0) return null;
             Func<ModelMoveEntry, ModelMoveBudget> budgetFor = entry =>
             {
                 var (_, rush, maxDist) = request.BudgetFor(entry.Model.GetValue().ID);
@@ -151,12 +187,7 @@ namespace FDG.Ai.Tactician.Resolvers
                 }
             }
 
-            if (best == null)
-            {
-                _log?.Invoke($"activation-start move {unit.GetValue().Name}: declined (no legal move toward the plan)");
-                return new Cancelled<List<ModelMoveEntry>>();
-            }
-            return new Selected<List<ModelMoveEntry>>(best);
+            return best;
         }
 
         private static readonly float[] RigidStepFractions = { 1f, 0.75f, 0.5f, 0.25f };

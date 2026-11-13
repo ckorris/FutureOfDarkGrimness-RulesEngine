@@ -72,6 +72,7 @@ namespace FDG.Ai.Tactician
         private readonly Dictionary<DataReference, MeleeEstimate> _meleeSelfVsEnemy = new();
         private readonly Dictionary<DataReference, float> _meleeResult = new(); // #474 phase 3a
         private readonly Dictionary<DataReference, List<(float Low, float High, float Pass)>> _shotMoralePass = new(); // 3c
+        private readonly List<(float Low, float High, float Pass)> _ownChargedPass = new(2); // 3b
         // #442: the enemy's charge into us is keyed by its launch distance too (half-inch buckets), because the
         // "charged from over 6"" arms (a Changebound defender, a Ferocious charger) depend on where the endpoint is.
         // #474: an interval memo like _shotEstimates - the charge-origin distance is read only through threshold
@@ -327,6 +328,7 @@ namespace FDG.Ai.Tactician
             _meleeSelfVsEnemy.Clear();
             _meleeResult.Clear();
             _shotMoralePass.Clear();
+            _ownChargedPass.Clear();
             _meleeEnemyVsSelf.Clear();
             _chargeOrigins.Clear();
             _shotEstimates.Clear();
@@ -1206,8 +1208,9 @@ namespace FDG.Ai.Tactician
                 // endpoint-independent, origin-free estimate its denominator (MeleeThreatTotal) is built from.
                 bool canChargeEndpoint = facts.ThreatReach >= endDistance - 1f && facts.HasMelee;
                 float meleeThreat = canChargeEndpoint
-                    ? 0.5f * ValueFraction(MeleeEnemyVs(enemyBinding,
+                    ? 0.5f * (ValueFraction(MeleeEnemyVs(enemyBinding,
                         ApproxEdgeGap(endDistance, enemyBinding)).AttackerAttack.ExpectedWounds, self)
+                        + ChargedResultValue(enemyBinding, ApproxEdgeGap(endDistance, enemyBinding)))
                     : 0f;
                 float meleeHabit = canChargeEndpoint
                     ? 0.5f * ValueFraction(MeleeEnemyVs(enemyBinding, 0f).AttackerAttack.ExpectedWounds, self)
@@ -1291,9 +1294,10 @@ namespace FDG.Ai.Tactician
                         && MeleeApproachAgainst(enemyBinding).Margin <= 0f
                         && facts.ThreatReach >= projDistance - 1f)
                     {
-                        projValue = Math.Max(projValue, 0.5f * ValueFraction(
+                        projValue = Math.Max(projValue, 0.5f * (ValueFraction(
                             MeleeEnemyVs(enemyBinding, ApproxEdgeGap(projDistance, enemyBinding))
-                                .AttackerAttack.ExpectedWounds, self));
+                                .AttackerAttack.ExpectedWounds, self)
+                            + ChargedResultValue(enemyBinding, ApproxEdgeGap(projDistance, enemyBinding))));
                     }
                     projectedThreat = Math.Max(projectedThreat, projValue);
                 }
@@ -1932,6 +1936,50 @@ namespace FDG.Ai.Tactician
                 ? 1f - MathF.Exp(-wounds) // already at half: any wound brings the test
                 : NormalCdf((wounds - toHalf + 0.5f) / MathF.Sqrt(Math.Max(0.05f, wounds)));
             return testChance * (1f - passChance) * rest * TacticianWeights.ShakenValue;
+        }
+
+        // #474 phase 3b: what losing the melee costs US when this enemy charges from `chargeOriginInches`, in
+        // ValueFraction units (the caller applies the "if they do charge" discount). Only our side of the
+        // result: an enemy that would lose the fight is priced by its wounds, not credited for charging badly.
+        private float ChargedResultValue(DataBinding<UnitData> enemyBinding, float chargeOriginInches)
+        {
+            if (TacticianWeights.ChargedResult == 0f) return 0f;
+            MeleeEstimate melee = MeleeEnemyVs(enemyBinding, chargeOriginInches);
+            float dealtToUs = melee.AttackerAttack.ExpectedWounds;
+            float theyWin = MeleeWinChance(melee.ExpectedWoundsMargin, dealtToUs, melee.DefenderReturn.ExpectedWounds);
+            if (theyWin <= 0.001f) return 0f;
+            UnitData self = _activeUnit!.GetValue();
+            return TacticianWeights.ChargedResult * theyWin
+                * MeleeLossShare(self, dealtToUs, OwnChargedMoralePass(chargeOriginInches))
+                * TacticalAnalysis.UnitValue(self) / 100f;
+        }
+
+        // Our own chance to pass the melee loser's test when charged from `origin` - constant between two
+        // "charged from over X" thresholds, so one evaluation per interval per activation.
+        private float OwnChargedMoralePass(float origin)
+        {
+            foreach ((float Low, float High, float Pass) interval in _ownChargedPass)
+                if (origin > interval.Low && origin <= interval.High) return interval.Pass;
+
+            _shotThresholds.Clear();
+            List<float>? previous = DistanceThresholdProbe.Begin(_shotThresholds);
+            float pass;
+            try
+            {
+                pass = TacticalAnalysis.MoralePassChance(_tableState, _evaluator, _activeUnit!.GetValue(),
+                    Rules.Foundation.EMoraleTestCause.Melee, chargedFromInches: origin);
+            }
+            finally { DistanceThresholdProbe.End(previous); }
+
+            float low = float.NegativeInfinity, high = float.PositiveInfinity;
+            foreach (float threshold in _shotThresholds)
+            {
+                if (float.IsNaN(threshold)) continue;
+                if (threshold < origin) low = Math.Max(low, threshold);
+                else high = Math.Min(high, threshold);
+            }
+            _ownChargedPass.Add((low, high, pass));
+            return pass;
         }
 
         // The enemy's chance to pass a shooting Morale Test when shot from `distance`. A pass chance reads the

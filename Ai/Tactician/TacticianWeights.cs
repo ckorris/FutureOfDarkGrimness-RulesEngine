@@ -282,6 +282,13 @@ namespace FDG.Ai.Tactician
         // the volley. 0 = the scorer without it.
         public static float ShootingMorale = 0f;
 
+        // ADDED 2026-11-13 (#474 phase 3b): 3a's mirror - the result of an ENEMY charge on us. Where an enemy
+        // can charge the endpoint, the retaliation and projected-threat terms charged its expected wounds and
+        // nothing for what follows when we lose the melee: our Morale Test, and the Rout that removes a unit at
+        // half strength. The term is P(they win) x P(we fail) x our remainder x (P(half) + P(not) x ShakenValue),
+        // inside the same 0.5 "if they do charge" discount as the wounds. 0 = the scorer without it.
+        public static float ChargedResult = 0f;
+
         // ADDED 2026-11-12 (#474 phase 3d). A SWITCH, not a weight (a float only so --weights can flip it):
         // above 0 the Tactician's evaluator carries a rule resolver and so reads rules a unit holds through a
         // RuleGrant token - an aura's Regeneration, a spell's buff or debuff - in every estimate. 0 is the bare

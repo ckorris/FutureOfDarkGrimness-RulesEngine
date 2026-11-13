@@ -76,6 +76,36 @@ namespace FDG.Tests
             Assert.That(TacticianPlanner.WoundsToHalfStrength(fresh), Is.EqualTo(5f).Within(0.0001f));
         }
 
+        // #474 phase 3b: ten Quality 5 models stand 6" from five Quality 3 swordsmen with two attacks each - inside
+        // their charge reach, and a fight we lose without being wiped out. The score of holding there, with the receiving-side result priced or not.
+        private float HoldInChargeReach(float weight)
+        {
+            float shipped = TacticianWeights.ChargedResult;
+            try
+            {
+                TacticianWeights.ChargedResult = weight;
+                _store = GameDataStore.GameDataStoreBuilder.GetDefault();
+                _tableState = new TableState(_store);
+                _evaluator = new RuleEvaluator(new ProbabilisticDiceRoller());
+                DataBinding<UnitData> us = Squad(new PlayerID(Guid.NewGuid()), 10, 10, z: 10f, quality: 5, attacks: 1);
+                Squad(new PlayerID(Guid.NewGuid()), 5, 5, z: 17f, quality: 3, attacks: 2);
+                var planner = new TacticianPlanner(_tableState, _evaluator);
+                planner.BeginActivation(us);
+                return planner.Score(new MacroAction(EMacroIntent.Hold, "test", EActionType.Hold,
+                    new List<ModelMoveEntry>(), EFeasibility.Reachable, new Position(15.2f, 10f)));
+            }
+            finally { TacticianWeights.ChargedResult = shipped; }
+        }
+
+        [Test]
+        public void StandingWhereAMobCanChargeAndBreakUs_CostsMoreThanItsWounds()
+        {
+            float woundsOnly = HoldInChargeReach(0f);
+            float withResult = HoldInChargeReach(1f);
+            Assert.That(withResult, Is.LessThan(woundsOnly - 0.002f),
+                $"we lose that melee and test on 5+. woundsOnly={woundsOnly:F4} withResult={withResult:F4}");
+        }
+
         [Test]
         public void WinChance_ATieTestsNobody_AndFearDecidesAScratchFight()
         {

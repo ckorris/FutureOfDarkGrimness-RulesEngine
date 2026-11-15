@@ -63,17 +63,6 @@ namespace FDG.Ai
                         out Tactician.TacticianPlanner searchPlanner);
                     planner = searchPlanner;
                     return searched;
-                case EAiProfile.StrategistV1:
-                    // #474: the frozen pre-retune Strategist. Its own types end to end (planner,
-                    // weights, search, in-sim policy, V1 leaf); only the budget/shape crosses over.
-                    // A caller-supplied evaluator is a LIVE leaf and deliberately does not apply.
-                    return Frozen.V1.FrozenProfileFactory.BuildRegistry(EAiProfile.Strategist, tableState,
-                        playerID, out _, seed, slotID, decisionLog, seeThroughFriendlyUnits,
-                        Frozen.V1.FrozenProfileFactory.ConvertBudget(searchBudget ?? DefaultSearchBudget));
-                case EAiProfile.TacticianV1:
-                    // #474: the frozen copy's Tactician - the pre-retune scorer with no search on top.
-                    return Frozen.V1.FrozenProfileFactory.BuildRegistry(EAiProfile.Tactician, tableState,
-                        playerID, out _, seed, slotID, decisionLog, seeThroughFriendlyUnits);
                 case EAiProfile.Gunline:
                     return Gunline.GunlineResolverRegistryFactory.Build(tableState, playerID, seed, slotID, decisionLog);
                 default:

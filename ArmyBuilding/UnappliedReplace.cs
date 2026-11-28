@@ -12,6 +12,12 @@ namespace FDG.ArmyBuilding
     /// </summary>
     public sealed class UnappliedReplace
     {
+        /// <summary>#461: the section's id, so a caller can ask <see cref="DeadUpgradePicks"/> about it.</summary>
+        public string SectionId { get; init; } = string.Empty;
+
+        /// <summary>#461: the option's id within <see cref="SectionId"/>.</summary>
+        public string OptionId { get; init; } = string.Empty;
+
         /// <summary>The roster unit's name as compiled ("Assault Brothers").</summary>
         public required string UnitName { get; init; }
 

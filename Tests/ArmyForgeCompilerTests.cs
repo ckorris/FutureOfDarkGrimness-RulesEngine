@@ -824,6 +824,10 @@ public class ArmyForgeCompilerTests
     [TestCase("Heavy Pistol", "Pistol", false)]  // a longer name is not a plural of a shorter one
     [TestCase("Blade", "Blades", true)]
     [TestCase("Axe", "Axes", true)]
+    // #461: "-y" -> "-ies" (AoF Ghostly Undead Banshees - OPR's own data); the stem has to be the same word.
+    [TestCase("Banshee Cry", "Banshee Cries", true)]
+    [TestCase("Banshee Cry", "Banshee Tries", false)]
+    [TestCase("Cry", "Cryies", false)]
     public void TargetMatches_HandlesEnglishPlurals(string name, string target, bool expected)
     {
         Assert.That(ListCompiler.TargetMatches(name, target), Is.EqualTo(expected));

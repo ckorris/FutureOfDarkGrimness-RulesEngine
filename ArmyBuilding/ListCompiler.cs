@@ -561,6 +561,8 @@ namespace FDG.ArmyBuilding
                 unapplied.Add(new UnappliedReplace
                 {
                     UnitName = unit.Name,
+                    SectionId = section.Id,
+                    OptionId = option.Id,
                     SectionLabel = string.IsNullOrWhiteSpace(section.Label)
                         ? "Replace " + string.Join(" and ", section.Targets)
                         : section.Label,
@@ -860,6 +862,11 @@ namespace FDG.ArmyBuilding
         /// same way. Stripping only a single trailing "s" left "bashe", which matched nothing: the section
         /// stripped the Pistols half and silently left all five Bashes on the unit, free. Corpus-wide this
         /// rule changes exactly that one target (pinned by ForgeCrossSectionReplaceShippedDataTests).</para>
+        /// <para>#461: "-ies" plurals too. AoF Ghostly Undead Banshees target "Banshee Cries" against a weapon
+        /// named "Banshee Cry" (the same strings in OPR's 3.6.0 data), so "Replace all Banshee Cries" matched
+        /// nothing and its 30-pt Haunting Howl compiled to no weapon at 0 pts. The #324 corpus assertion walked
+        /// the GDF books only, which is how an AoF target got past it. Corpus-wide this rule changes exactly
+        /// that one target (pinned by DeadUpgradePicksShippedDataTests).</para>
         /// </summary>
         public static bool TargetMatches(string name, string target)
         {
@@ -875,7 +882,11 @@ namespace FDG.ArmyBuilding
             || (plural.Length == singular.Length + 1 && plural.EndsWith("s", StringComparison.Ordinal)
                 && plural.StartsWith(singular, StringComparison.Ordinal))
             || (plural.Length == singular.Length + 2 && plural.EndsWith("es", StringComparison.Ordinal)
-                && plural.StartsWith(singular, StringComparison.Ordinal));
+                && plural.StartsWith(singular, StringComparison.Ordinal))
+            // #461: "-y" -> "-ies" ("Banshee Cries" against a weapon named "Banshee Cry").
+            || (plural.Length == singular.Length + 2 && plural.EndsWith("ies", StringComparison.Ordinal)
+                && singular.EndsWith("y", StringComparison.Ordinal)
+                && string.CompareOrdinal(plural, 0, singular, 0, singular.Length - 1) == 0);
 
         // Removes the target for `count` applications, consuming matching weapons first, then items. A
         // quantity-prefixed target ("2x Rapid Shard Cannon") consumes that many copies per application, so

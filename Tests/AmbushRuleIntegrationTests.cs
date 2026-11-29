@@ -85,6 +85,23 @@ namespace FDG.Tests
             Assert.That(ambush.GetValue().GetIsOnBattlefield(), Is.True, "it is now in play.");
         }
 
+        // #477: OPR 3.6.1 Immobile "May not move or be moved" - arriving from Ambush is placement, not movement (plan
+        // D5), so an Immobile unit (the corpus' Drop Pods) still arrives.
+        [Test]
+        public async Task RoundTwo_Accept_AnImmobileUnitStillArrives()
+        {
+            DataBinding<UnitData> pod = MakeAmbushUnit();
+            pod.GetValue().AttachRuleDefinition(new ResolvedRule("Immobile", CoreRuleCatalog.Immobile));
+            var requester = new AmbushArrivalRequester(accept: true, destX: 20f, destZ: 20f);
+
+            await RunStage(requester, roundCount: 2);
+
+            Assert.That(requester.PlaceRequest, Is.Not.Null, "the arrival placement is offered");
+            Assert.That(pod.GetValue().ModelBindings[0].GetValue().PositionBinding.GetValue().x,
+                Is.EqualTo(20f).Within(0.001f));
+            Assert.That(pod.GetValue().GetIsOnBattlefield(), Is.True, "it is in play");
+        }
+
         [Test]
         public async Task RoundTwo_Decline_StaysReserved()
         {

@@ -327,7 +327,9 @@ public static class RuleFireLint
                 or RuleOperation.EnableSpellLending or RuleOperation.EnableSpellRelay
                 or RuleOperation.EnableBuffRelay
                 or RuleOperation.RepelAmbushers or RuleOperation.AmbushBeacon
-                or RuleOperation.CompelClosestTarget,
+                or RuleOperation.CompelClosestTarget
+                // #477: Immobile's "may not be moved", read by every move path through MovementForbiddenBy.
+                or RuleOperation.ForbidBeingMoved,
 
             // DetermineHitRollStage: shifts the hit threshold and floors Quality. It never reads a Save delta.
             EHookID.Shooting_OnHitRollModifier =>

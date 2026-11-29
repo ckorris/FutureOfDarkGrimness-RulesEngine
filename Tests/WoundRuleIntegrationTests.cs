@@ -510,7 +510,7 @@ namespace FDG.Tests
     // Minimal IGameContext with a real RuleEvaluator and an injectable requester.
     internal sealed class WoundTestContext : IGameContext
     {
-        public ITextOutput TextOutput { get; } = new EmptyTextOutput();
+        public ITextOutput TextOutput { get; }
         public IDiceRoller DiceRoller { get; }
         // #193: tests get a fixed-seed stream so any Rng-driven stage behaves reproducibly.
         public Random Rng { get; } = new Random(20260709);
@@ -529,9 +529,11 @@ namespace FDG.Tests
         // ruleResolver is optional and defaults to null, matching the bare-evaluator default: granted-rule
         // read-back no-ops without one. Tests that grant a rule by token (#197 P20's one-shot Unwieldy)
         // pass a resolver carrying that definition.
+        // textOutput (#477) defaults to the silent sink; a test that asserts on a log line passes a capturing one.
         public WoundTestContext(GameDataStore store, IPlayerRequestByID requester, IDiceRoller? diceRoller = null,
-            IPresenter? presenter = null, IRuleResolver? ruleResolver = null)
+            IPresenter? presenter = null, IRuleResolver? ruleResolver = null, ITextOutput? textOutput = null)
         {
+            TextOutput = textOutput ?? new EmptyTextOutput();
             GameDataStore = store;
             TableState = new TableState(store);
             PlayerRequester = requester;

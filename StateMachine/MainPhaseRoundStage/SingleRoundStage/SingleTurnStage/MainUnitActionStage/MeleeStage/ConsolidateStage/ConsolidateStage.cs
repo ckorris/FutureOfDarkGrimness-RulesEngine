@@ -43,6 +43,17 @@ namespace FDG.Stages
             EConsolidationReason reason = wipeout ? EConsolidationReason.Wipeout : EConsolidationReason.Disengage;
             float maxDist = wipeout ? WIPEOUT_MAX_DISTANCE_INCHES : DISENGAGE_MAX_DISTANCE_INCHES;
 
+            // #477: OPR 3.6.1 Immobile "May not move or be moved" - the survivor (or the disengaging side) holds.
+            string? forbiddenBy = Rules.Dispatch.CapabilityRuleQueries.MovementForbiddenBy(
+                consolidatingUnit.GetValue(), context.GameContext.RuleEvaluator);
+            if (forbiddenBy != null)
+            {
+                GameContext.Log(Rules.Dispatch.CapabilityRuleQueries.DescribeRefusedMove(consolidatingUnit.GetValue(),
+                    forbiddenBy, "it does not consolidate"));
+                await OnConsolidated.Activate(context);
+                return;
+            }
+
             GameContext.Log($"Consolidation: {consolidatingUnit.GetValue().Name} - {reason} (up to {maxDist}\").");
 
             PlayerID playerID = consolidatingUnit.GetValue().PlayerID;

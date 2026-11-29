@@ -30,6 +30,19 @@ namespace FDG.Stages
             var chargingUnit = chargerBinding.GetValue();
             var defendingUnit = chargedBinding.GetValue();
 
+            // #477: OPR 3.6.1 Immobile "May not move or be moved" - a charged Immobile unit does not pile in. The
+            // melee still resolves: whichever of its models are already within strike range fight
+            // (DetermineInRangeDefendersStage), the charger having moved into contact itself.
+            string? forbiddenBy = Rules.Dispatch.CapabilityRuleQueries.MovementForbiddenBy(defendingUnit,
+                GameContext.RuleEvaluator);
+            if (forbiddenBy != null)
+            {
+                GameContext.Log(Rules.Dispatch.CapabilityRuleQueries.DescribeRefusedMove(defendingUnit, forbiddenBy,
+                    "it does not pile in"));
+                await OnPiledIn.Activate(context);
+                return;
+            }
+
             // #159: every enemy of the defender OTHER than the charging unit — third parties, or a unit it is
             // already engaged with — is a hard obstacle the defender must not pile through on its way to the
             // charger. Without this a defender plowed straight into a different enemy's base (deeply overlapping).

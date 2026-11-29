@@ -169,6 +169,39 @@ namespace FDG.Rules.Dispatch
                 ? MustAttackClosestSource(unit, evaluator)
                 : null;
 
+        /// <summary>
+        /// #477: the alias-aware display name of the rule that forbids <paramref name="unit"/> to move or be moved
+        /// (OPR 3.6.1 Immobile: "May not move or be moved, and may only use Hold actions."), or null when nothing
+        /// does - the near-universal case. Asked by every path that would move the unit outside its own declared
+        /// action: <c>GameOperationServices.MoveUnit</c> (every triggered / forced move), <c>PileInStage</c>,
+        /// <c>ConsolidateStage</c> and <c>RepositionPlacement</c> at activation start / end. Detected by the
+        /// operation the rule produces (<see cref="RuleOperation.ForbidBeingMoved"/>), never by its name; the
+        /// name is only for the log line that says why the move did not happen. Placement (deployment, Ambush,
+        /// reinforcements, spawning, disembarking, spillout) is not movement and does not ask.
+        /// </summary>
+        public static string? MovementForbiddenBy(IUnit unit, RuleEvaluator evaluator)
+        {
+            foreach ((RuleOperation op, string ruleName) in evaluator.EvaluateAllNamed(
+                         new CapabilityQueryContext(unit),
+                         RuleParticipant.Actor(unit, weapon: null, models: unit.Models)))
+            {
+                if (op is RuleOperation.ForbidBeingMoved) return ruleName;
+            }
+            return null;
+        }
+
+        /// <summary>#477: <see cref="MovementForbiddenBy"/> as a yes/no - whether anything may move this unit.</summary>
+        public static bool CanBeMoved(IUnit unit, RuleEvaluator evaluator) =>
+            MovementForbiddenBy(unit, evaluator) == null;
+
+        /// <summary>
+        /// #477: the game-log line for a move that <paramref name="ruleName"/> refused - ASCII, worded once so every
+        /// refusing path reads the same: "Drop Pod is Immobile (may not move or be moved) - it does not pile in."
+        /// <paramref name="outcome"/> is the clause after the dash, without the full stop.
+        /// </summary>
+        public static string DescribeRefusedMove(IUnit unit, string ruleName, string outcome) =>
+            $"{unit.Name} is {ruleName} (may not move or be moved) - {outcome}.";
+
         private static IReadOnlyList<TOperation> Collect<TOperation>(IUnit unit, RuleEvaluator evaluator)
             where TOperation : RuleOperation
         {

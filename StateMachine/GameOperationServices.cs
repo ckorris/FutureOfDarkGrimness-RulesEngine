@@ -28,6 +28,18 @@ namespace FDG.Stages
 
         public async Task MoveUnit(IUnit unit, float maxInches, bool isOptional, PlayerID? controller = null)
         {
+            // #477: OPR 3.6.1 Immobile "May not move or be moved". Every triggered move funnels through here - an
+            // enemy's forced move (Mind Control, Deep Hypnosis, Seductive Invocation) and the unit's own (Harassing /
+            // Hit & Run / Guerrilla, the activation-start move family) - so one check refuses them all, and the log
+            // says why rather than the move silently doing nothing. No request is raised, so the controller is never
+            // asked for a path it could not commit.
+            string? forbiddenBy = Rules.Dispatch.CapabilityRuleQueries.MovementForbiddenBy(unit, _gameContext.RuleEvaluator);
+            if (forbiddenBy != null)
+            {
+                _gameContext.Log(Rules.Dispatch.CapabilityRuleQueries.DescribeRefusedMove(unit, forbiddenBy, "it is not moved"));
+                return;
+            }
+
             DataBinding<UnitData> unitBinding = ResolveUnitBinding(unit);
 
             bool canMoveThroughEnemies = Rules.Dispatch.MovementRuleQueries.CanMoveThroughEnemies(

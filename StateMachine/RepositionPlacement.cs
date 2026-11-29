@@ -99,13 +99,30 @@ namespace FDG.Stages
         /// Sums the <see cref="RuleOperation.RepositionModels"/> ops in <paramref name="operations"/> and,
         /// if the total radius is positive, offers the placement for <paramref name="unit"/>. #426: the
         /// strictest enemy clause among them (largest clearance, with its exemption) rides along.
+        /// <para>#477: OPR 3.6.1 Immobile "May not move or be moved" - an activation-time reposition (activation start,
+        /// end of activation; placement-shaped or a real move) is refused for a unit
+        /// <see cref="Rules.Dispatch.CapabilityRuleQueries.MovementForbiddenBy"/> names, with a log line.
+        /// <paramref name="atDeployment"/> marks the deploy-time reposition (Vanguard / Fanatic / Drakesworn), which is
+        /// part of placing the unit, not moving it, and so is offered as before.</para>
         /// </summary>
         public static Task OfferFromOperations(IGameContext gameContext, UnitData unit,
-            IReadOnlyList<RuleOperation> operations, string? taskName = null)
+            IReadOnlyList<RuleOperation> operations, string? taskName = null, bool atDeployment = false)
         {
             List<RuleOperation.RepositionModels> repositions =
                 operations.OfType<RuleOperation.RepositionModels>().ToList();
             float inches = repositions.Sum(op => op.MaxInches);
+
+            if (!atDeployment && inches > 0f)
+            {
+                string? forbiddenBy = Rules.Dispatch.CapabilityRuleQueries.MovementForbiddenBy(unit,
+                    gameContext.RuleEvaluator);
+                if (forbiddenBy != null)
+                {
+                    gameContext.Log(Rules.Dispatch.CapabilityRuleQueries.DescribeRefusedMove(unit, forbiddenBy,
+                        "it does not reposition"));
+                    return Task.CompletedTask;
+                }
+            }
 
             // #434: the 3.6 family ("you may move all models with this rule in it by up to D3+1"") is a real move.
             // One move entry makes the whole fold a move - an old placement-shaped copy summing with it (a saved

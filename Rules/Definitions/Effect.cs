@@ -78,6 +78,8 @@ namespace FDG.Rules.Definitions;
 [JsonDerivedType(typeof(EnableSpellRelay), "enableSpellRelay")]
 [JsonDerivedType(typeof(EnableBuffRelay), "enableBuffRelay")]
 [JsonDerivedType(typeof(CompelClosestTarget), "compelClosestTarget")]
+// #477: Immobile 3.6.1 "May not move or be moved" - the unit-level refusal every move path asks for.
+[JsonDerivedType(typeof(CannotBeMoved), "cannotBeMoved")]
 [JsonDerivedType(typeof(RepelAmbushers), "repelAmbushers")]
 [JsonDerivedType(typeof(AmbushBeacon), "ambushBeacon")]
 [JsonDerivedType(typeof(AmbushRedeploy), "ambushRedeploy")]
@@ -1492,6 +1494,26 @@ public abstract record Effect
         public override void Apply(RuleInvocation ruleInvocation, List<RuleOperation> operations)
         {
             operations.Add(new RuleOperation.CompelClosestTarget());
+        }
+    }
+
+    /// <summary>
+    /// #477: the bearer's unit may not move or be moved - OPR 3.6.1 Immobile ("May not move or be moved, and may
+    /// only use Hold actions."). A capability answer at <see cref="EHookID.Lifecycle_OnCapabilityQuery"/>, read
+    /// through <see cref="Dispatch.CapabilityRuleQueries.MovementForbiddenBy"/> by every path that would move the
+    /// unit outside its own declared action: a forced or triggered move (<c>GameOperationServices.MoveUnit</c> -
+    /// Mind Control, Deep Hypnosis, Seductive Invocation, Harassing / Hit &amp; Run / Guerrilla, the 3.6
+    /// activation-start move family), the charged defender's pile-in (<c>PileInStage</c>), consolidation
+    /// (<c>ConsolidateStage</c>) and the activation-time repositions (<c>RepositionPlacement</c>). The unit's own
+    /// actions stay gated by <see cref="RestrictActions"/> [Hold]. PLACEMENT is not movement and does not ask:
+    /// deployment (Vanguard's deploy-time reposition included), Ambush arrival, reinforcements, spawning,
+    /// disembarking and transport spillout are unchanged (#477 D-set, plan D5).
+    /// </summary>
+    public sealed record CannotBeMoved : Effect
+    {
+        public override void Apply(RuleInvocation ruleInvocation, List<RuleOperation> operations)
+        {
+            operations.Add(new RuleOperation.ForbidBeingMoved());
         }
     }
 

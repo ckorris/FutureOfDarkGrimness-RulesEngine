@@ -166,7 +166,7 @@ namespace FDG.Stages
                 // executable). Fold it into a within-radius placement, exactly as ActivationStartStage does;
                 // the deploy task name tells the AI this one is worth taking (#426).
                 await RepositionPlacement.OfferFromOperations(GameContext, deployedUnit, outcome.Operations,
-                    RepositionPlacement.DeployRepositionTaskName);
+                    RepositionPlacement.DeployRepositionTaskName, atDeployment: true);
             }
         }
     }

@@ -36,6 +36,14 @@ namespace FDG.Tests
             Assert.That(rule.Definition.Description, Is.EqualTo(text));
         }
 
+        // #477: the OPR 3.6.1 hotfix's only core-rules text change (common rules API, GF + AoF core PDFs).
+        [TestCase("Immobile", "May not move or be moved, and may only use Hold actions.")]
+        public void TheCatalogRule_CarriesTheCore361Sentence(string name, string text)
+        {
+            Assert.That(CoreRuleCatalog.CreateResolver().TryResolve(name, out ResolvedRule rule), Is.True, name);
+            Assert.That(rule.Definition.Description, Is.EqualTo(text));
+        }
+
         // The generic "X Aura" wording, 3.6's "get" (3.5 copies read "gain"): the books print "This model and its
         // unit get X." for every aura the catalog builds with the default text.
         [TestCase("Regeneration Aura", "Regeneration")]

@@ -989,7 +989,7 @@ public abstract record RuleOperation
     // for why capabilities are asked for rather than detected by testing for a named rule.
     //
     // All derive from CapabilityOperation, which is what keeps them out of the game log. The section ENDS
-    // at AmbushBeacon - TargetIndividualModel and everything after it are applied effects that happen to
+    // at ForbidBeingMoved - TargetIndividualModel and everything after it are applied effects that happen to
     // sit below this comment.
 
     /// <summary>
@@ -1080,6 +1080,13 @@ public abstract record RuleOperation
     /// <c>AmbushArrivalRules</c>, which turns it into waiver discs on the arrival placement request.
     /// </summary>
     public sealed record AmbushBeacon(float RangeInches) : CapabilityOperation;
+
+    /// <summary>
+    /// #477: the bearer's unit may not move or be moved (OPR 3.6.1 Immobile). Resolution of
+    /// <see cref="Effect.CannotBeMoved"/>. Read by <c>CapabilityRuleQueries.MovementForbiddenBy</c> - forced and
+    /// triggered moves, pile-in, consolidation and activation-time repositions refuse the unit; placement does not ask.
+    /// </summary>
+    public sealed record ForbidBeingMoved : CapabilityOperation;
 
     /// <summary>
     /// Re-scope the in-flight attack to a single chosen model in the target unit.

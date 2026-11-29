@@ -2236,10 +2236,17 @@ public static class CoreRuleCatalog
     // Action-restriction (ChooseActionStage drops the disallowed menu options) -------------------------
 
     /// <summary>
-    /// Immobile (#100; Core Rules v3.6.0 "May only use Hold actions"): the unit can't move — it may only Hold (and shoot). A passive rule at
-    /// <see cref="EHookID.Activation_OnActionChoice"/> that queues
-    /// <see cref="RuleOperation.RestrictActions"/> with the allowed set [Hold]; ChooseActionStage reads it
-    /// and grays out Move and Charge. The general action-restriction primitive (also <see cref="Cumbersome"/>'s).
+    /// Immobile (#100; OPR 3.6.1 "May not move or be moved, and may only use Hold actions." - 3.6.0 had only the
+    /// second half). Two answers:
+    /// <list type="bullet">
+    /// <item>"may only use Hold actions": a passive entry at <see cref="EHookID.Activation_OnActionChoice"/> that
+    /// queues <see cref="RuleOperation.RestrictActions"/> [Hold]; ChooseActionStage reads it and greys out Move and
+    /// Charge. The general action-restriction primitive (also <see cref="Cumbersome"/>'s).</item>
+    /// <item>"may not move or be moved" (#477): a capability answer at <see cref="EHookID.Lifecycle_OnCapabilityQuery"/>
+    /// (<see cref="Effect.CannotBeMoved"/>), read through <see cref="CapabilityRuleQueries.MovementForbiddenBy"/> by
+    /// every forced / triggered move, the charged defender's pile-in, consolidation and activation-time repositions.
+    /// Placement (deployment, Ambush, reinforcements, spawning, disembarking, spillout) is not movement (plan D5).</item>
+    /// </list>
     /// </summary>
     public static SpecialRuleDefinition Immobile { get; } = new SpecialRuleDefinition("Immobile",
         new[]
@@ -2248,10 +2255,14 @@ public static class CoreRuleCatalog
                 new Condition.Always(),
                 new Effect.RestrictActions(new[] { EActionType.Hold }),
                 ELifetime.ThisActivation),
+            new HookEntry(EHookID.Lifecycle_OnCapabilityQuery,
+                new Condition.Always(),
+                new Effect.CannotBeMoved(),
+                ELifetime.UntilEndOfGame),
         },
         Array.Empty<ActivatedAbility>(),
         Valence: EValence.Negative,
-        Description: "May only use Hold actions.");
+        Description: "May not move or be moved, and may only use Hold actions.");
 
     /// <summary>
     /// Cumbersome (#425; new in Core Rules v3.6.0, carried by artillery units): "May only use Hold or Advance

@@ -111,8 +111,22 @@ namespace FDG.Ai.Tactician
                 float value = fraction * TacticalAnalysis.UnitValue(unit) / 100f;
                 return targetIsFriendlyToCaster ? -value : value;
             }
+            // #477: a spell whose only consequence is moving the target (Deep Hypnosis, Seductive Invocation:
+            // "Morale Test; if failed you may move it") does nothing to a unit that may not be moved (OPR 3.6.1
+            // Immobile) - the engine refuses the move - so it is worth nothing there, not the static placeholder.
+            if (OnlyMovesTheTarget(spell.Effect)
+                && !Rules.Dispatch.CapabilityRuleQueries.CanBeMoved(unit, evaluator))
+                return 0f;
             return TacticianWeights.CastEffectStaticFraction * TacticalAnalysis.UnitValue(unit) / 100f;
         }
+
+        // #477: the forced-move spell shape - a bare triggered move, or one behind a Morale Test.
+        private static bool OnlyMovesTheTarget(Effect effect) => effect switch
+        {
+            Effect.TriggeredMove => true,
+            Effect.MoraleTestThen { OnFailure: Effect.TriggeredMove } => true,
+            _ => false,
+        };
 
         /// <summary>
         /// Expected value of the spell's effect if the cast succeeds: the best-first eligible

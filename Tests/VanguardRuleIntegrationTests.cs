@@ -153,6 +153,24 @@ namespace FDG.Tests
             }
         }
 
+        // #477: OPR 3.6.1 Immobile "May not move or be moved" - deployment and the deploy-time reposition are
+        // PLACEMENT, not movement (plan D5), so an Immobile Vanguard unit is still deployed and still asked.
+        [Test]
+        public async Task AnImmobileUnit_IsStillDeployed_AndOfferedItsDeployTimeReposition()
+        {
+            DataBinding<UnitData> pod = MakeUnit(_us, "Drop Pod", CoreRuleCatalog.Vanguard);
+            pod.GetValue().AttachRuleDefinition(new ResolvedRule("Immobile", CoreRuleCatalog.Immobile));
+            MakeArmy(_us, pod);
+
+            var requester = new RepositionCapturingRequester(deployAt: new Position(36f, 5f));
+            await RunDeployUnit(requester, pod);
+
+            Assert.That(pod.GetValue().ModelBindings[0].GetValue().Position.x, Is.EqualTo(36f).Within(0.001f),
+                "deployed where it was placed");
+            Assert.That(pod.GetValue().ModelBindings[0].GetValue().Position.z, Is.EqualTo(5f).Within(0.001f));
+            Assert.That(requester.Reposition, Is.Not.Null, "the deploy-time reposition is still offered");
+        }
+
         // --- helpers ---
 
         private static SpecialRuleDefinition Definition(string name) =>

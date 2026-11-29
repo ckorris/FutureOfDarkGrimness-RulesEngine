@@ -586,7 +586,7 @@ namespace FDG.Tests
     // (FdgRaylib.Tests/BookSpellCastProbeTests.cs).
     public sealed class TriggeredMoveTestContext : IGameContext
     {
-        public ITextOutput TextOutput { get; } = new EmptyTextOutput();
+        public ITextOutput TextOutput { get; }
         public IDiceRoller DiceRoller { get; }
         // #193: tests get a fixed-seed stream so any Rng-driven stage behaves reproducibly.
         public Random Rng { get; } = new Random(20260709);
@@ -602,10 +602,12 @@ namespace FDG.Tests
         // ruleResolver is optional and defaults to null, matching the bare-evaluator default: granted-rule
         // read-back and dispatch-time WithRules resolution (#164) both no-op without one. Tests that need
         // either pass a resolver with the relevant definitions registered.
+        // textOutput (#477) defaults to the silent sink; a test that asserts on a log line passes a capturing one.
         public TriggeredMoveTestContext(GameDataStore store, IPlayerRequestByID requester,
             IDiceRoller? diceRoller = null, IPresentationSink? presentationSink = null,
-            IRuleResolver? ruleResolver = null)
+            IRuleResolver? ruleResolver = null, ITextOutput? textOutput = null)
         {
+            TextOutput = textOutput ?? new EmptyTextOutput();
             GameDataStore = store;
             TableState = new TableState(store);
             PlayerRequester = requester;

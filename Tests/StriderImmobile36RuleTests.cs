@@ -28,7 +28,9 @@ namespace FDG.Tests
         public void TheDescriptions_AreTheCore360Wording()
         {
             Assert.That(CoreRuleCatalog.Strider.Description, Is.EqualTo("May ignore the effects of Difficult terrain."));
-            Assert.That(CoreRuleCatalog.Immobile.Description, Is.EqualTo("May only use Hold actions."));
+            // #477: OPR 3.6.1 added "May not move or be moved" in front of the 3.6.0 sentence.
+            Assert.That(CoreRuleCatalog.Immobile.Description,
+                Is.EqualTo("May not move or be moved, and may only use Hold actions."));
         }
 
         [Test]

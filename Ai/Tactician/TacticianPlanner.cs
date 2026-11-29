@@ -2002,7 +2002,7 @@ namespace FDG.Ai.Tactician
         // existing approximation of the launch distance).
         private MeleeEstimate MeleeApproachEstimate(DataBinding<UnitData> enemyBinding)
         {
-            if (_meleeApproachEstimate.TryGetValue(enemyBinding.Reference, out MeleeEstimate cached)) return cached;
+            if (_meleeApproachEstimate.TryGetValue(enemyBinding.Reference, out MeleeEstimate? cached)) return cached;
             MeleeEstimate melee = CombatMath.EstimateMelee(_evaluator, _activeUnit!, enemyBinding,
                 chargeOriginInches: ChargeOriginTo(enemyBinding), chargerMoved: true);
             _meleeApproachEstimate[enemyBinding.Reference] = melee;

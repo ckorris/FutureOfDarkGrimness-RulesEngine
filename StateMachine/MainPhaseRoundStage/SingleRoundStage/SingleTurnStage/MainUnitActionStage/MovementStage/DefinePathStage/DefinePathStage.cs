@@ -88,7 +88,9 @@ namespace FDG.Stages
                 canMoveThroughEnemies, ignoresDifficultTerrain, ignoresImpassibleTerrain, BuildRangeOverrides(context),
                 perModelBudgets, allowCancel: true, mainActivationMove: true,
                 advanceOnlyRule: advanceOnlyRule, noShootAfterMoveRule: noShootAfterMoveRule,
-                noChargeNote: noChargeNote);
+                noChargeNote: noChargeNote,
+                // #480: the charge preview's closest-valid-target mark (MovementStage decided it).
+                closestChargeTargets: context.ClosestChargeTargets, closestTargetReaders: context.ClosestTargetReaders);
             // Budgets are the same in every attempt's request, so any one of them validates the reply.
             DefineMovementPathRequest budgetSource = BuildRequest();
 

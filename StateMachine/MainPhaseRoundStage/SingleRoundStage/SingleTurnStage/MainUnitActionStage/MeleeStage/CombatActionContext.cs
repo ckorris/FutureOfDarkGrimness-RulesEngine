@@ -274,6 +274,12 @@ namespace FDG.Stages
         public bool DecideChargeAtClosestValidTarget();
 
         /// <summary>
+        /// #480: the same judgement for a CANDIDATE defender, without choosing it, logging or caching - what the defender
+        /// chooser marks on its options, so the mark and the swings read one definition. False when not a charge.
+        /// </summary>
+        public bool WouldChargeAtClosestValidTarget(IUnit candidate);
+
+        /// <summary>
         /// #478 correction (0b): the closest-valid-target mark of the queued SHOT aimed at <paramref name="target"/> - the
         /// next one to fire when it is aimed there, else the latest one queued at it; false when none is. Read by the
         /// shooting extra-attack window (Takedown Shot: "when this model shoots ... against the target"), which runs
@@ -716,6 +722,10 @@ namespace FDG.Stages
         // #478: the charge half of "the closest valid target", decided once per defender (every weapon of the charge reads
         // the same answer) and announced in the log when the charger has a rule that reads it.
         private (UnitID Defender, bool Closest)? _chargeClosest;
+
+        public bool WouldChargeAtClosestValidTarget(IUnit candidate) =>
+            _isCharging && _activationContext != null
+            && ClosestValidTarget.IsClosestChargeTarget(GameContext, AttackingUnit, candidate, _activationContext, out _);
 
         public bool DecideChargeAtClosestValidTarget()
         {

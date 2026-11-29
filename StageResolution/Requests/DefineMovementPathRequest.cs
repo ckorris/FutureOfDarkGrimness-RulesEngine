@@ -109,6 +109,17 @@ namespace FDG.StageResolution.Requests
         /// </summary>
         public string? NoChargeNote { get; }
 
+        /// <summary>
+        /// #480 (OPR 3.6.1 "charges the closest valid target"): the enemies a charge launched by this move would be at the
+        /// closest valid target - the engine's own judgement (<c>ClosestValidTarget.IsClosestChargeTarget</c>, from the
+        /// activation-start snapshot and this move's charge budget), for the movement overlay's charge preview. Null when
+        /// the mover has no rule that reads it, for any move that is not the unit's main move, and on old wire data.
+        /// </summary>
+        public IReadOnlyList<UnitID>? ClosestChargeTargets { get; }
+
+        /// <summary>#480: the mover's rules that read the fact, comma-joined (null with <see cref="ClosestChargeTargets"/>).</summary>
+        public string? ClosestTargetReaders { get; }
+
         [JsonConstructor]
         public DefineMovementPathRequest(PlayerID targetPlayerID, TaskID taskID, string taskName,
             DataBinding<UnitData> unitDataBinding, float maxAdvanceDistance, float maxRushDistance, float maxDistanceInches,
@@ -117,9 +128,12 @@ namespace FDG.StageResolution.Requests
             IReadOnlyList<WeaponRangeOverride>? weaponRangeOverrides = null,
             IReadOnlyList<ModelMoveBudgetInfo>? modelMoveBudgets = null,
             bool allowCancel = false, bool mainActivationMove = false,
-            string? advanceOnlyRule = null, string? noShootAfterMoveRule = null, string? noChargeNote = null)
+            string? advanceOnlyRule = null, string? noShootAfterMoveRule = null, string? noChargeNote = null,
+            IReadOnlyList<UnitID>? closestChargeTargets = null, string? closestTargetReaders = null)
         {
             NoChargeNote = noChargeNote;
+            ClosestChargeTargets = closestChargeTargets;
+            ClosestTargetReaders = closestTargetReaders;
             TargetPlayerID = targetPlayerID;
             TaskID = taskID;
             TaskName = taskName;
@@ -146,9 +160,12 @@ namespace FDG.StageResolution.Requests
             IReadOnlyList<WeaponRangeOverride>? weaponRangeOverrides = null,
             IReadOnlyList<ModelMoveBudgetInfo>? modelMoveBudgets = null,
             bool allowCancel = false, bool mainActivationMove = false,
-            string? advanceOnlyRule = null, string? noShootAfterMoveRule = null, string? noChargeNote = null)
+            string? advanceOnlyRule = null, string? noShootAfterMoveRule = null, string? noChargeNote = null,
+            IReadOnlyList<UnitID>? closestChargeTargets = null, string? closestTargetReaders = null)
         {
             NoChargeNote = noChargeNote;
+            ClosestChargeTargets = closestChargeTargets;
+            ClosestTargetReaders = closestTargetReaders;
             TargetPlayerID = targetPlayerID;
             TaskID = new TaskID(Guid.NewGuid());
             TaskName = taskName;

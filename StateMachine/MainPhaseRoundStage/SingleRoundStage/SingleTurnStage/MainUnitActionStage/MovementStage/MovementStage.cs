@@ -30,11 +30,41 @@ namespace FDG.Stages
 
         protected override IMovementActionContext GetNewChildContext(IUnitActionContext contextSelf)
         {
-            return new MovementActionContext(GameContext, contextSelf.ActivatingUnit)
+            var move = new MovementActionContext(GameContext, contextSelf.ActivatingUnit)
             {
                 // #471: a Teleport past 3" made this activation a Rush - the Move that follows cannot be a charge.
                 NoChargeNote = contextSelf.RushCommitted ? TeleportStage.RUSH_MOVE_NOTE : null,
             };
+            if (move.NoChargeNote == null) MarkClosestChargeTargets(contextSelf, move);
+            return move;
+        }
+
+        /// <summary>
+        /// #480 (OPR 3.6.1 "charges the closest valid target"): for a mover with a rule that reads the fact, which enemies a
+        /// charge launched by this move would be at the closest valid target - the engine's own judgement
+        /// (<see cref="ClosestValidTarget.IsClosestChargeTarget"/>), with the charge budget as it stands before the move
+        /// (nothing spent yet, so the same budget the move will record) - so the movement overlay's charge preview can
+        /// name it. Nothing is computed for a unit without such a rule.
+        /// </summary>
+        private void MarkClosestChargeTargets(IUnitActionContext activation, MovementActionContext move)
+        {
+            IUnit mover = activation.ActivatingUnit.GetValue();
+            IReadOnlyList<string> readers = Rules.Dispatch.ConditionReadership.ClosestTargetReaders(mover,
+                GameContext.RuleEvaluator.RuleResolver);
+            if (readers.Count == 0) return;
+
+            // Before the move nothing has been spent, so the judgement's live charge budget IS this move's.
+            var closest = new List<UnitID>();
+            foreach (UnitData enemy in GameContext.GameDataStore().GetAllValues<UnitData>())
+            {
+                if (!activation.TryGetActivationStartDistanceTo(enemy.ID, out _)) continue;
+                if (enemy.GetIsDead() || !enemy.GetIsOnBattlefield()) continue;
+                if (ClosestValidTarget.IsClosestChargeTarget(GameContext, activation.ActivatingUnit, enemy, activation,
+                        out _))
+                    closest.Add(enemy.ID);
+            }
+            move.ClosestChargeTargets = closest;
+            move.ClosestTargetReaders = string.Join(", ", readers);
         }
 
         protected override Dictionary<string, Transition> PopulateTransitions(out StageBase<IMovementActionContext> startingChild)

@@ -47,6 +47,16 @@ namespace FDG.Stages
         /// </summary>
         public string? NoChargeNote => null;
 
+        /// <summary>
+        /// #480: the enemies a charge launched by this move would be at the closest valid target, and the mover's rules that
+        /// read it (both null when none does) - set by <c>MovementStage</c> from the activation context, carried by
+        /// <c>DefinePathStage</c> onto the move request for the charge preview.
+        /// </summary>
+        public IReadOnlyList<UnitID>? ClosestChargeTargets => null;
+
+        /// <inheritdoc cref="ClosestChargeTargets"/>
+        public string? ClosestTargetReaders => null;
+
         public bool TryGetMovementDistance(out float distance);
 
         public bool TryGetPaths(out IReadOnlyList<ModelMoveEntry> paths);
@@ -82,6 +92,10 @@ namespace FDG.Stages
         public DataBinding<UnitData> MovingUnit { get; private set; }
 
         public string? NoChargeNote { get; set; }
+
+        public IReadOnlyList<UnitID>? ClosestChargeTargets { get; set; }
+
+        public string? ClosestTargetReaders { get; set; }
 
         public float MaxAdvanceDistance
         {

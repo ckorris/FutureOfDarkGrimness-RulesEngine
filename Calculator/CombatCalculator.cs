@@ -134,6 +134,11 @@ namespace FDG.Calculator
                 defendingUnit.Tokens.AddToken(TokenDefinitionCatalog.Create(TokenType.MovedThisRound));
             }
 
+            // #480 (OPR 3.6.1): who reads "the closest valid target" on the attacker - the front end offers the input only
+            // then. What applies now (an unpicked Versatile option is not named: the calculator makes no activation pick).
+            IReadOnlyList<string> closestReaders = ConditionReadership.ClosestTargetReaders(attackingUnit,
+                context.RuleEvaluator.RuleResolver);
+
             float woundsBefore = defendingUnit.RemainingWounds;
 
             // Batches are taken once, before a shot is fired: a volley is declared with the unit as it
@@ -181,7 +186,7 @@ namespace FDG.Calculator
             return new CombatReport(situation.Mode, attackingUnit.Name, defendingUnit.Name,
                 woundsBefore, woundsAfter, volleys,
                 volleys.Sum(volley => volley.ExpectedHits), woundsBefore - woundsAfter, notes, warnings,
-                defenderMovedMatters);
+                defenderMovedMatters, closestReaders.Count == 0 ? null : string.Join(", ", closestReaders));
         }
 
         /// <summary>Runs one weapon profile's batch through the real stage chain.</summary>
@@ -230,7 +235,10 @@ namespace FDG.Calculator
                 isMelee: melee,
                 isCharging: charging,
                 chargeOriginDistanceInches: charging ? MathF.Max(0f, situation.ChargeFromInches) : 0f,
-                parryBudget: melee ? parryBudget : null);
+                parryBudget: melee ? parryBudget : null,
+                // #480: the closest-valid-target fact rides the same metadata the live stages fill - for a shot, or a
+                // charging swing (CombatMetadata reports it only while shooting or charging, as in the engine).
+                isClosestValidTarget: situation.TargetIsClosestValidTarget);
             metadata.AddResult(new CoverCheckResults(coverBonus));
 
             float woundsBefore = defendingUnit.RemainingWounds;

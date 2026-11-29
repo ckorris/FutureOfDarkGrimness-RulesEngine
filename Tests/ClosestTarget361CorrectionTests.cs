@@ -90,6 +90,34 @@ namespace FDG.Tests
             Assert.That(defender.GetValue().Name, Is.EqualTo("Defender"));
         }
 
+        // #480: the main move's request carries the charge preview's mark - which enemy a charge launched by this move
+        // would be at the closest valid target (with this move's budget, the one-shot grant included) - for a reader only.
+        [TestCase(true, TestName = "TheMoveRequest_MarksTheClosestChargeTarget_ForAReader")]
+        [TestCase(false, TestName = "TheMoveRequest_MarksNothing_WithoutAReader")]
+        public async Task TheMoveRequest_CarriesTheChargePreviewMark(bool brutal)
+        {
+            DataBinding<UnitData> charger = brutal
+                ? Unit(_us, "Charger", Origin, Blade(), ClosestTarget361Definitions.ExtraHit())
+                : Unit(_us, "Charger", Origin, Blade());
+            GrantOnce(charger, "Fast");
+            Enemy("Defender", 17f, 0);
+            DataBinding<UnitData> rival = Enemy("Rival", 16f, 1);
+            var activation = new UnitActionContext(_ctx, charger);
+            activation.Reset(charger);
+            _requester.MoveEastInches = 1f;
+            await Move(activation);
+
+            DefineMovementPathRequest request = _requester.Move!;
+            if (!brutal)
+            {
+                Assert.That(request.ClosestChargeTargets, Is.Null);
+                return;
+            }
+            Assert.That(request.ClosestChargeTargets, Is.EquivalentTo(new[] { rival.GetValue().ID }),
+                "the rival (16in, within the Fast-boosted 19in reach) is the closest valid charge target; the defender is not");
+            Assert.That(request.ClosestTargetReaders, Is.EqualTo("Brutal"));
+        }
+
         // A joined Fast hero (a MODEL rule, #093): its own charge budget is 16" while the unit's is 12". The rival stands
         // 17" from the hero (its unit distance) - out of the unit scalar's 15" reach, inside the hero's 19".
         [Test]
@@ -363,6 +391,145 @@ namespace FDG.Tests
             Assert.That(combat.DefendingUnit.GetValue().Name, Is.EqualTo(expected));
         }
 
+        // --- #480: the defender chooser carries the mark --------------------------------------------------------
+
+        // A charge that contacts two units: the request marks the one a charge at would be at the closest valid target
+        // (the engine's judgement, from the activation-start snapshot) and names the readers; the swing then carries the
+        // same value. No reader: neither the marks nor the readers are sent.
+        [TestCase(true, TestName = "TheDefenderChooser_MarksTheClosestValidTarget_AndNamesTheReaders")]
+        [TestCase(false, TestName = "TheDefenderChooser_SaysNothing_ForAChargerWithoutAReader")]
+        public async Task TheDefenderChooser_CarriesTheMark(bool brutal)
+        {
+            DataBinding<UnitData> charger = brutal
+                ? Unit(_us, "Charger", Origin, Blade(), ClosestTarget361Definitions.ExtraHit())
+                : Unit(_us, "Charger", Origin, Blade());
+            DataBinding<UnitData> near = Enemy("Near", 4f, 0);
+            DataBinding<UnitData> far = Enemy("Far", 0.5f, 1, at: NearCentre);
+            var activation = new UnitActionContext(_ctx, charger);
+            activation.Reset(charger);
+            StandBetween(charger, near, far);
+
+            var combat = new CombatActionContext(_ctx, charger, isMelee: true, attackerMoved: true, isCharging: true,
+                activationContext: activation);
+            await ChooseDefender(combat, "Far");
+            ChooseMeleeDefenderRequest request = _requester.Melee!;
+
+            if (!brutal)
+            {
+                Assert.That((request.ClosestValidTargets, request.ClosestTargetReaders), Is.EqualTo(((IReadOnlyList<UnitID>?)null, (string?)null)));
+                return;
+            }
+            Assert.Multiple(() =>
+            {
+                Assert.That(request.ValidOptions.Select(o => o.Name), Is.EquivalentTo(new[] { "Near", "Far" }),
+                    "precondition: the charge contacts both");
+                Assert.That(request.IsClosestValidTarget(near), Is.True);
+                Assert.That(request.IsClosestValidTarget(far), Is.False);
+                Assert.That(request.ClosestTargetReaders, Is.EqualTo("Brutal"));
+            });
+            combat.SetAttackWeapon(charger.GetValue().GetMeleeWeapons().Single(), out _);
+            Assert.That(combat.ConsumeAttackIntoContext(_ctx).IsClosestValidTarget, Is.False,
+                "the swing at the unmarked option carries the same verdict");
+        }
+
+        // Two identical contacted defenders; the farther one is the first option. Without a reader the Tactician's
+        // exchange estimates tie and it keeps the first; with Brutal the marked (closest) option is worth the extra hits.
+        [TestCase(false, "Far", TestName = "TacticianDefenderPick_NoReader_TheOptionsTie")]
+        [TestCase(true, "Near", TestName = "TacticianDefenderPick_PrefersThePickThatEarnsTheBonus")]
+        public async Task TheTacticianDefenderPick_PrefersTheMarkedOption(bool brutal, string expected)
+        {
+            DataBinding<UnitData> charger = brutal
+                ? Unit(_us, "Charger", Origin, Blade(), ClosestTarget361Definitions.ExtraHit())
+                : Unit(_us, "Charger", Origin, Blade());
+            DataBinding<UnitData> far = Enemy("Far", 0.5f, 1, at: NearCentre);
+            DataBinding<UnitData> near = Enemy("Near", 4f, 0);
+            var activation = new UnitActionContext(_ctx, charger);
+            activation.Reset(charger);
+            StandBetween(charger, near, far);
+            var planner = new FDG.Ai.Tactician.TacticianPlanner(_ctx.TableState, _ctx.RuleEvaluator);
+            planner.BeginActivation(charger);
+            _requester.MeleeAi = new TacticianMeleeDefenderResolver(_ctx.TableState, _ctx.RuleEvaluator, planner);
+
+            var combat = new CombatActionContext(_ctx, charger, isMelee: true, attackerMoved: true, isCharging: true,
+                activationContext: activation);
+            var stage = new ChooseMeleeDefenderStage(_ctx, new NoOpLayer<ICombatActionContext>());
+            stage.OnDefenderChosen.Bind("chosen");
+            stage.BackToChooseAction.Bind("back");
+            await stage.Enter(combat);
+
+            Assert.That(_requester.Melee!.ValidOptions[0].Name, Is.EqualTo("Far"), "precondition: Far is listed first");
+            Assert.That(combat.DefendingUnit.GetValue().Name, Is.EqualTo(expected));
+        }
+
+        // The new request fields cross the wire (and into a replay) and old JSON without them still loads.
+        [Test]
+        public void TheDefenderRequest_RoundTrips_WithAndWithoutTheNewFields()
+        {
+            DataBinding<UnitData> near = Enemy("Near", 4f, 0);
+            DataBinding<UnitData> far = Enemy("Far", 5f, 1);
+            var options = new[]
+            {
+                new CancellableSelectionRequest<UnitData>.ValidOption(near, "Near"),
+                new CancellableSelectionRequest<UnitData>.ValidOption(far, "Far"),
+            };
+            var marked = new ChooseMeleeDefenderRequest(_us, "Choose defending unit", options,
+                System.Array.Empty<CancellableSelectionRequest<UnitData>.InvalidOption>(),
+                new List<UnitID> { near.GetValue().ID }, "Brutal");
+            var plain = new ChooseMeleeDefenderRequest(_us, "Choose defending unit", options,
+                System.Array.Empty<CancellableSelectionRequest<UnitData>.InvalidOption>());
+
+            string json = Newtonsoft.Json.JsonConvert.SerializeObject(marked, _store.GetJsonSettings());
+            var back = Newtonsoft.Json.JsonConvert.DeserializeObject<ChooseMeleeDefenderRequest>(json, _store.GetJsonSettings())!;
+            var oldJson = Newtonsoft.Json.Linq.JObject.Parse(
+                Newtonsoft.Json.JsonConvert.SerializeObject(plain, _store.GetJsonSettings()));
+            oldJson.Remove("ClosestValidTargets");
+            oldJson.Remove("ClosestTargetReaders");
+            var old = Newtonsoft.Json.JsonConvert.DeserializeObject<ChooseMeleeDefenderRequest>(oldJson.ToString(),
+                _store.GetJsonSettings())!;
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(back.TaskID, Is.EqualTo(marked.TaskID));
+                Assert.That(back.IsClosestValidTarget(near), Is.True);
+                Assert.That(back.IsClosestValidTarget(far), Is.False);
+                Assert.That(back.ClosestTargetReaders, Is.EqualTo("Brutal"));
+                Assert.That(old.ValidOptions, Has.Count.EqualTo(2), "a pre-#480 request still loads");
+                Assert.That((old.ClosestValidTargets, old.ClosestTargetReaders),
+                    Is.EqualTo(((IReadOnlyList<UnitID>?)null, (string?)null)), "and says nothing");
+                Assert.That(old.IsClosestValidTarget(near), Is.False);
+            });
+        }
+
+        // "Near" 4" east of the charger (its first model's centre); "Far" stands 0.5" north of it, 4.22" from the charger.
+        private static readonly Position NearCentre = new Position(Origin.x + 4f + 2f * BaseRadius, Origin.z);
+
+        // After the snapshot, stand the (one-model) charger within melee range of both units' nearest models.
+        private static void StandBetween(DataBinding<UnitData> charger, DataBinding<UnitData> near, DataBinding<UnitData> far) =>
+            charger.GetValue().ModelBindings[0].GetValue().SetPosition(new Position(NearCentre.x - 1.2f, NearCentre.z + 0.75f));
+
+        // --- #480: the shooting forecast prices both 3.6.1 conditions per row --------------------------------------
+
+        // The row forecast (the numbers the shoot panel shows before the commit) runs after the gating and the marks, so a
+        // "haven't moved" defence prices on the target's live token - Guarded's +1 Defense and Changebound's -1 to hit while
+        // the target is unmoved, neither once it moved - and a closest-target arm prices on the row's own mark (pinned in
+        // ClosestTarget361RuleIntegrationTests' Versatile cases).
+        [TestCase(false, 3, 5, TestName = "TheForecast_AnUnmovedGuardedChangeboundTarget_SaveThreeHitFive")]
+        [TestCase(true, 4, 4, TestName = "TheForecast_TheSameTargetAfterItMoved_SaveFourHitFour")]
+        public async Task TheForecast_PricesTheTargetsMovedState(bool moved, int expectedSave, int expectedHit)
+        {
+            DataBinding<UnitData> shooter = Unit(_us, "Shooter", Origin, Gun("Rifle"));
+            DataBinding<UnitData> target = Enemy("Target", 8f, 0);
+            target.GetValue().AttachRuleDefinition(new ResolvedRule("Guarded", NotMoved361Definitions.PlusDefense()));
+            target.GetValue().AttachRuleDefinition(new ResolvedRule("Changebound", NotMoved361Definitions.MinusHit()));
+            if (moved) target.GetValue().Tokens.AddToken(TokenDefinitionCatalog.Create(TokenType.MovedThisRound));
+
+            _requester.Shots.Enqueue(("Rifle", "Target"));
+            await Choose(new CombatActionContext(_ctx, shooter, isMelee: false));
+
+            AttackForecast forecast = Row(_requester.Ranged!, "Rifle", "Target").Forecast!;
+            Assert.That((forecast.SaveRollNeeded, forecast.HitRollNeeded), Is.EqualTo((expectedSave, expectedHit)));
+        }
+
         // --- helpers --------------------------------------------------------------------------------------------
 
         private static Weapon Gun(string name) => new Weapon(name, 24f, 1, 0);
@@ -526,8 +693,10 @@ namespace FDG.Tests
             public string? Defender;
             public readonly Queue<(string Weapon, string Target)> Shots = new();
             public TacticianRangedAttackResolver? Tactician;
+            public TacticianMeleeDefenderResolver? MeleeAi;
             public ChooseRangedAttackRequest? Ranged { get; private set; }
             public ChooseMeleeDefenderRequest? Melee { get; private set; }
+            public DefineMovementPathRequest? Move { get; private set; }
             public bool YesNoAsked { get; private set; }
             public readonly List<AssignWoundsRequest> Wounds = new();
 
@@ -538,6 +707,7 @@ namespace FDG.Tests
                 {
                     case DefineMovementPathRequest move:
                     {
+                        Move = move;
                         List<ModelMoveEntry> entries = move.UnitDataBinding.GetValue().ModelBindings
                             .Where(m => m.GetValue().GetIsAlive())
                             .Select(m => new ModelMoveEntry(m, new List<Position>
@@ -560,6 +730,7 @@ namespace FDG.Tests
                     case ChooseMeleeDefenderRequest melee:
                     {
                         Melee = melee;
+                        if (MeleeAi != null) return (TReply)(object)await MeleeAi.Resolve(melee);
                         var pick = melee.ValidOptions.Single(o => o.Name == Defender);
                         return (TReply)(object)new Selected<DataBinding<UnitData>>(pick.Option);
                     }

@@ -23,6 +23,13 @@ namespace FDG.Calculator
     /// the target's moved state - 3.6 Artillery's -1 to hit against it over 12" needs a defender that held - sees
     /// it through the real stages. Meaningful only when <see cref="CombatReport.DefenderMovedMatters"/> is true;
     /// the front end offers the input only then.</param>
+    /// <param name="TargetIsClosestValidTarget">#480 (OPR 3.6.1 "shoots/charges the closest valid target"): whether the
+    /// defender is the attacker's closest valid target - the fact the live stages decide from the table
+    /// (<c>ClosestValidTarget</c>) and carry on <c>CombatMetadata.IsClosestValidTarget</c>, fed here through that same
+    /// metadata (a shot, or a CHARGING swing - a strike-back never is one). TRUE by default: the target a player shoots or
+    /// charges is most often the nearest one (a charge, almost always), so an untouched calculator shows the bonus the
+    /// rule is bought for. Meaningful only when <see cref="CombatReport.ClosestTargetReaders"/> names a rule; the front
+    /// end offers the input only then.</param>
     public sealed record CombatSituation(
         ECombatMode Mode = ECombatMode.Shooting,
         float DistanceInches = 12f,
@@ -31,7 +38,8 @@ namespace FDG.Calculator
         bool AttackerCharging = false,
         bool AttackerFatigued = false,
         float ChargeFromInches = 0f,
-        bool DefenderMoved = false);
+        bool DefenderMoved = false,
+        bool TargetIsClosestValidTarget = true);
 
     /// <summary>
     /// One save-threshold group within a volley - the shape the save stage produces when a per-hit rule
@@ -80,6 +88,9 @@ namespace FDG.Calculator
     /// The calculator's answer. <paramref name="DefenderMovedMatters"/> (#459 D4) is whether any rule the defender
     /// carries reads its MovedThisRound token (<see cref="Rules.Dispatch.TokenReadership"/>), so the front end knows
     /// when <see cref="CombatSituation.DefenderMoved"/> is worth asking about; false for a plain target.
+    /// <paramref name="ClosestTargetReaders"/> (#480) names the ATTACKER's rules that read "the closest valid target"
+    /// (<see cref="Rules.Dispatch.ConditionReadership.ClosestTargetReaders"/>, comma-joined), or null when none does - so
+    /// the front end offers <see cref="CombatSituation.TargetIsClosestValidTarget"/> only when it changes something.
     /// </summary>
     public sealed record CombatReport(
         ECombatMode Mode,
@@ -92,5 +103,10 @@ namespace FDG.Calculator
         float ExpectedWounds,
         IReadOnlyList<string> Notes,
         IReadOnlyList<string> Warnings,
-        bool DefenderMovedMatters = false);
+        bool DefenderMovedMatters = false,
+        string? ClosestTargetReaders = null)
+    {
+        /// <summary>#480: whether the "closest valid target" input changes anything for this attacker.</summary>
+        public bool ClosestTargetMatters => ClosestTargetReaders != null;
+    }
 }

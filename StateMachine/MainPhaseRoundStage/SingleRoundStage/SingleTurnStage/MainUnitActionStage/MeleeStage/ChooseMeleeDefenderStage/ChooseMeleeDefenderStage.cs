@@ -129,8 +129,18 @@ namespace FDG.Stages
             // so auto-selecting the sole defender used to commit the player to a charge they may have
             // clicked by mistake - with no way back.
             // #191 A4-3: its own request TYPE so AI resolvers replace exactly this decision.
+            // #480 (OPR 3.6.1 "charges the closest valid target"): when a charge contacts two units the pick decides
+            // whether the charger's closest-target rules apply - so the request marks the options a charge at would be at
+            // the closest valid target (the engine's own judgement, the value the swings will carry) and names the rules
+            // that read it. Only for a charger with such a rule; otherwise both stay null and resolvers say nothing.
+            IReadOnlyList<string> closestReaders = Rules.Dispatch.ConditionReadership.ClosestTargetReaders(
+                context.AttackingUnit.GetValue(), GameContext.RuleEvaluator.RuleResolver);
+            List<UnitID>? closestTargets = closestReaders.Count == 0 ? null
+                : validDefenders.Where(option => context.WouldChargeAtClosestValidTarget(option.Option.GetValue()))
+                    .Select(option => option.Option.GetValue().ID).ToList();
             ChooseMeleeDefenderRequest request = new ChooseMeleeDefenderRequest(attackingPlayer, "Choose defending unit",
-                validDefenders, invalidDefenders);
+                validDefenders, invalidDefenders, closestTargets,
+                closestReaders.Count == 0 ? null : string.Join(", ", closestReaders));
 
             CancellableResult<DataBinding<UnitData>> defenderResult
                 = await GameContext.PlayerRequester

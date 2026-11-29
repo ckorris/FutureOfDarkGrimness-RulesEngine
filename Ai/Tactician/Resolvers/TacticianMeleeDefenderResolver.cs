@@ -42,8 +42,12 @@ namespace FDG.Ai.Tactician.Resolvers
                     UnitData target = option.Option.GetValue();
                     // #442: the charge was launched from the activation-start gap the planner measured (the engine's
                     // snapshot); re-measuring now would read base contact.
+                    // #480 (OPR 3.6.1): the request marks the options a charge at would be at the closest valid target -
+                    // the engine's own judgement, exactly what the swings will carry - so a pick that earns Brutal /
+                    // Havocbound / a Versatile pick is priced with it (and, all else equal, preferred).
                     MeleeEstimate melee = CombatMath.EstimateMelee(_evaluator, attacker, option.Option,
-                        chargeOriginInches: _planner.MeasuredChargeOrigin(option.Option));
+                        chargeOriginInches: _planner.MeasuredChargeOrigin(option.Option),
+                        chargeIsClosestTarget: request.IsClosestValidTarget(option.Option));
                     float remaining = Math.Max(1f, target.RemainingWounds);
                     float dealtFraction = Math.Min(1f, melee.AttackerAttack.ExpectedWounds / remaining);
                     float takenFraction = Math.Min(1f, melee.DefenderReturn.ExpectedWounds

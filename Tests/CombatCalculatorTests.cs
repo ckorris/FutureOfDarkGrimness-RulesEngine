@@ -500,6 +500,61 @@ namespace FDG.Tests
             Assert.That(Wounds(0f), Is.EqualTo(Wounds(5f)).Within(Tolerance), "no distance given: no charge arm");
         }
 
+        // #480 (OPR 3.6.1 "shoots/charges the closest valid target"): the input rides CombatMetadata.IsClosestValidTarget
+        // into the real stages - Brutal's extra hit on a 6 appears with the tick (the default) and not without it, for a
+        // shot and for a charge; a non-charging swing never carries it; the report names the reader so the screen offers
+        // the tick, and a plain attacker reports nothing.
+        [Test]
+        public void TheClosestTargetInput_ReachesTheRealStages_AndTheReportNamesTheReader()
+        {
+            ArmyListFile brutes = Army(Unit("Brutes", 10, 4, 4, new[] { "Brutal" }, Rifle(10), Blade(10, attacks: 1)));
+            brutes.RuleDefinitions.Add(ClosestTarget361Definitions.ExtraHit());
+            ArmyListFile plain = Army(Unit("Shooters", 10, 4, 4, Rifle(10)));
+            ArmyListFile targets = Army(Unit("Targets", 20, 4, 6));
+
+            float Wounds(ArmyListFile attacker, CombatSituation situation) =>
+                CombatCalculator.Run(attacker, targets, situation).ExpectedWounds;
+            var shot = new CombatSituation(DistanceInches: 12f);
+            var charge = new CombatSituation(ECombatMode.Melee, AttackerCharging: true);
+            var swing = new CombatSituation(ECombatMode.Melee, AttackerCharging: false);
+
+            // 10 dice at 4+ = 5 hits, + 1/6 per die (10/6) at the closest; Defense 6 lets 5/6 through.
+            Assert.Multiple(() =>
+            {
+                Assert.That(Wounds(brutes, shot), Is.EqualTo((5f + 10f / 6f) * 5f / 6f).Within(Tolerance), "shot, ticked");
+                Assert.That(Wounds(brutes, shot with { TargetIsClosestValidTarget = false }),
+                    Is.EqualTo(5f * 5f / 6f).Within(Tolerance), "shot, a farther target");
+                Assert.That(Wounds(brutes, charge), Is.EqualTo((5f + 10f / 6f) * 5f / 6f).Within(Tolerance), "charge");
+                Assert.That(Wounds(brutes, charge with { TargetIsClosestValidTarget = false }),
+                    Is.EqualTo(5f * 5f / 6f).Within(Tolerance));
+                Assert.That(Wounds(brutes, swing), Is.EqualTo(5f * 5f / 6f).Within(Tolerance),
+                    "a swing that is not a charge is never at the closest valid target");
+                Assert.That(CombatCalculator.Run(brutes, targets, shot).ClosestTargetReaders, Is.EqualTo("Brutal"));
+                Assert.That(CombatCalculator.Run(plain, targets, shot).ClosestTargetMatters, Is.False);
+            });
+        }
+
+        // #480: the "Defender moved this round" tick covers the #479 family too - a 3.6.1 Guarded defender gets +1 Defense
+        // only while unmoved (the same token Artillery reads), and the report offers the tick for it.
+        [Test]
+        public void TheDefenderMovedTick_CoversThe361HaventMovedFamily()
+        {
+            ArmyListFile shooters = Army(Unit("Shooters", 10, 4, 4, Rifle(10)));
+            ArmyListFile guards = Army(Unit("Guards", 10, 4, 4, rules: new[] { "Guarded" }));
+            guards.RuleDefinitions.Add(NotMoved361Definitions.PlusDefense());
+
+            CombatReport held = CombatCalculator.Run(shooters, guards, new CombatSituation(DistanceInches: 12f));
+            CombatReport moved = CombatCalculator.Run(shooters, guards,
+                new CombatSituation(DistanceInches: 12f, DefenderMoved: true));
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(held.DefenderMovedMatters, Is.True, "Guarded reads MovedThisRound");
+                Assert.That(held.ExpectedWounds, Is.EqualTo(5f / 3f).Within(Tolerance), "unmoved: saves on 3+");
+                Assert.That(moved.ExpectedWounds, Is.EqualTo(2.5f).Within(Tolerance), "moved: saves on 4+");
+            });
+        }
+
         // #442 (#434): Ravage's pre-strike dice run through the real ResolveRavageWoundsStage and get their own row -
         // unsaveable wounds, before the swings.
         [Test]

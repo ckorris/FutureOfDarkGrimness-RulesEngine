@@ -135,9 +135,11 @@ namespace FDG.Calculator
             }
 
             // #480 (OPR 3.6.1): who reads "the closest valid target" on the attacker - the front end offers the input only
-            // then. What applies now (an unpicked Versatile option is not named: the calculator makes no activation pick).
+            // then. What applies now (an unpicked Versatile option is not named: the calculator makes no activation pick),
+            // for this attack kind (a shooting-only Brutal Gunner is no reader in the melee pane, a melee-only one none in
+            // the shooting pane).
             IReadOnlyList<string> closestReaders = ConditionReadership.ClosestTargetReaders(attackingUnit,
-                context.RuleEvaluator.RuleResolver);
+                context.RuleEvaluator.RuleResolver, melee);
 
             float woundsBefore = defendingUnit.RemainingWounds;
 

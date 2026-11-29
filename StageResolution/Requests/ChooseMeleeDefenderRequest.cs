@@ -11,21 +11,27 @@ namespace FDG.StageResolution.Requests
     /// </summary>
     public class ChooseMeleeDefenderRequest : CancellableSelectionRequest<UnitData>
     {
+        /// <summary>The #322 "Waiting on" wording for this decision.</summary>
+        public const string DISPLAY_NAME = "Choosing a Melee Target";
+
         public ChooseMeleeDefenderRequest(PlayerID targetPlayerID, string instructions,
             IReadOnlyList<ValidOption> validOptions, IReadOnlyList<InvalidOption> invalidOptions,
             IReadOnlyList<UnitID>? closestValidTargets = null, string? closestTargetReaders = null)
             : base(targetPlayerID, instructions, validOptions, invalidOptions,
-                displayName: "Choosing a Melee Target")
+                displayName: DISPLAY_NAME)
         {
             ClosestValidTargets = closestValidTargets;
             ClosestTargetReaders = closestTargetReaders;
         }
 
+        // #480 review: the display name is carried too (it was dropped, so a round-tripped or relabelled copy read the
+        // generic "Select UnitData"); older JSON without it gets this request's own wording.
         [JsonConstructor]
         public ChooseMeleeDefenderRequest(PlayerID targetPlayerID, TaskID taskID, string instructions,
             IReadOnlyList<ValidOption> validOptions, IReadOnlyList<InvalidOption> invalidOptions,
-            IReadOnlyList<UnitID>? closestValidTargets = null, string? closestTargetReaders = null)
-            : base(targetPlayerID, taskID, instructions, validOptions, invalidOptions)
+            IReadOnlyList<UnitID>? closestValidTargets = null, string? closestTargetReaders = null,
+            string? displayName = null)
+            : base(targetPlayerID, taskID, instructions, validOptions, invalidOptions, displayName ?? DISPLAY_NAME)
         {
             ClosestValidTargets = closestValidTargets;
             ClosestTargetReaders = closestTargetReaders;

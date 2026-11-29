@@ -50,7 +50,7 @@ namespace FDG.Stages
         {
             IUnit mover = activation.ActivatingUnit.GetValue();
             IReadOnlyList<string> readers = Rules.Dispatch.ConditionReadership.ClosestTargetReaders(mover,
-                GameContext.RuleEvaluator.RuleResolver);
+                GameContext.RuleEvaluator.RuleResolver, melee: true);
             if (readers.Count == 0) return;
 
             // Before the move nothing has been spent, so the judgement's live charge budget IS this move's.

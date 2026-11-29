@@ -287,10 +287,16 @@ namespace FDG.Ai.Tactician
         /// "haven't moved" rules (Guarded / Sturdy +1 Defense, Changebound -1 to hit, Knightborn ...) as moved (true) /
         /// unmoved (false) / live (null, the default). The defender's own return strikes take no assumption - the overlay
         /// names the defender, and in its strikes it is the attacker.</para>
+        /// <para>#480 review: <paramref name="chargerMoved"/> - the CHARGER's "has moved this round" state for the return
+        /// strikes, where it is the one struck (the same overlay, on the other unit). The charge move stamps
+        /// <c>MovedThisRound</c> before any strike-back (<c>MovementStage</c>), so an estimate made BEFORE the charge passes
+        /// true for a charge that is a real move (launched from beyond base contact) - the charger's Guarded / Sturdy /
+        /// Knightborn are then forfeit on the strike-backs, as in the engine. Null (the default) reads the live token: right
+        /// once the charge has happened (the melee-defender pick) and where it is unknown.</para>
         public static MeleeEstimate EstimateMelee(RuleEvaluator evaluator,
             DataBinding<UnitData> attacker, DataBinding<UnitData> defender, float distanceInches = 1f,
             float chargeOriginInches = 0f, ResolvedRule? hypotheticalAttackerRule = null,
-            bool chargeIsClosestTarget = false, bool? defenderMoved = null)
+            bool chargeIsClosestTarget = false, bool? defenderMoved = null, bool? chargerMoved = null)
         {
             var __probe = global::FDG.Ai.Tactician.Search.SearchTiming.Start();
             try
@@ -360,8 +366,12 @@ namespace FDG.Ai.Tactician
                 IsCharging: !defenderStrikesFirst, ChargeOriginInches: chargeOriginInches,
                 DefenderMoved: defenderMoved,
                 IsClosestTarget: chargeIsClosestTarget && !defenderStrikesFirst);
-            // The return strikes: the roles are reversed, so the overlay (about the DEFENDER) must not ride them.
-            AttackContext returnContext = meleeContext with { IsCharging = false, DefenderMoved = null, IsClosestTarget = false };
+            // The return strikes: the roles are reversed, so the defender's overlay must not ride them - the charger's does
+            // (#480 review: in the return strikes the charger is the one struck).
+            AttackContext returnContext = meleeContext with
+            {
+                IsCharging = false, DefenderMoved = chargerMoved, IsClosestTarget = false,
+            };
 
             // --- ResolveRavageWoundsStage mirror (#442, #434): each striker, right before its own swings, rolls its
             // auto-wound pools - Ravage at 6+, Regenerative Strength's tokens at 4+ - once per round (a striker already
@@ -984,6 +994,13 @@ namespace FDG.Ai.Tactician
         /// context makes none. The seam generalises (an "as if Shaken" estimate adds its entry here) and never writes
         /// the defender's tokens: the evaluator's read-only query is the only thing that sees it.
         /// </summary>
+        /// <summary>#480 review: whether a charge launched from <paramref name="chargeOriginInches"/> is a real move (it then
+        /// stamps the charger's MovedThisRound before any strike-back) - true beyond the engine's own "moved" threshold
+        /// (<see cref="MovedThisRoundStamp.MinDistanceInches"/>), null otherwise (base contact, or an unknown origin of 0):
+        /// <see cref="EstimateMelee"/>'s <c>chargerMoved</c> for an estimate made before the charge.</summary>
+        public static bool? ChargerMovedFrom(float chargeOriginInches) =>
+            chargeOriginInches > MovedThisRoundStamp.MinDistanceInches ? true : null;
+
         private static AssumedTokens? DefenderAssumptions(UnitData defender, AttackContext context) =>
             context.DefenderMoved switch
             {

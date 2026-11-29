@@ -92,6 +92,7 @@ namespace FDG.Tests
 
         // #480: the main move's request carries the charge preview's mark - which enemy a charge launched by this move
         // would be at the closest valid target (with this move's budget, the one-shot grant included) - for a reader only.
+        // (The no-reader case is a control: it holds without #480's code.)
         [TestCase(true, TestName = "TheMoveRequest_MarksTheClosestChargeTarget_ForAReader")]
         [TestCase(false, TestName = "TheMoveRequest_MarksNothing_WithoutAReader")]
         public async Task TheMoveRequest_CarriesTheChargePreviewMark(bool brutal)
@@ -395,7 +396,7 @@ namespace FDG.Tests
 
         // A charge that contacts two units: the request marks the one a charge at would be at the closest valid target
         // (the engine's judgement, from the activation-start snapshot) and names the readers; the swing then carries the
-        // same value. No reader: neither the marks nor the readers are sent.
+        // same value. No reader: neither the marks nor the readers are sent (a control - it holds without #480's code).
         [TestCase(true, TestName = "TheDefenderChooser_MarksTheClosestValidTarget_AndNamesTheReaders")]
         [TestCase(false, TestName = "TheDefenderChooser_SaysNothing_ForAChargerWithoutAReader")]
         public async Task TheDefenderChooser_CarriesTheMark(bool brutal)
@@ -434,6 +435,7 @@ namespace FDG.Tests
 
         // Two identical contacted defenders; the farther one is the first option. Without a reader the Tactician's
         // exchange estimates tie and it keeps the first; with Brutal the marked (closest) option is worth the extra hits.
+        // (The no-reader tie is a control - it holds without #480's code; the Brutal case is the one that fails without it.)
         [TestCase(false, "Far", TestName = "TacticianDefenderPick_NoReader_TheOptionsTie")]
         [TestCase(true, "Near", TestName = "TacticianDefenderPick_PrefersThePickThatEarnsTheBonus")]
         public async Task TheTacticianDefenderPick_PrefersTheMarkedOption(bool brutal, string expected)
@@ -493,6 +495,9 @@ namespace FDG.Tests
                 Assert.That(back.IsClosestValidTarget(near), Is.True);
                 Assert.That(back.IsClosestValidTarget(far), Is.False);
                 Assert.That(back.ClosestTargetReaders, Is.EqualTo("Brutal"));
+                Assert.That((back.DisplayName, old.DisplayName),
+                    Is.EqualTo((ChooseMeleeDefenderRequest.DISPLAY_NAME, ChooseMeleeDefenderRequest.DISPLAY_NAME)),
+                    "#480 review: the wording survives the trip (it fell back to the generic task name)");
                 Assert.That(old.ValidOptions, Has.Count.EqualTo(2), "a pre-#480 request still loads");
                 Assert.That((old.ClosestValidTargets, old.ClosestTargetReaders),
                     Is.EqualTo(((IReadOnlyList<UnitID>?)null, (string?)null)), "and says nothing");
@@ -512,7 +517,8 @@ namespace FDG.Tests
         // The row forecast (the numbers the shoot panel shows before the commit) runs after the gating and the marks, so a
         // "haven't moved" defence prices on the target's live token - Guarded's +1 Defense and Changebound's -1 to hit while
         // the target is unmoved, neither once it moved - and a closest-target arm prices on the row's own mark (pinned in
-        // ClosestTarget361RuleIntegrationTests' Versatile cases).
+        // ClosestTarget361RuleIntegrationTests' Versatile cases). A PIN of pre-#480 behaviour (#479's forecast already read
+        // the live token): it passes without any #480 code and guards against a regression, it does not prove a #480 change.
         [TestCase(false, 3, 5, TestName = "TheForecast_AnUnmovedGuardedChangeboundTarget_SaveThreeHitFive")]
         [TestCase(true, 4, 4, TestName = "TheForecast_TheSameTargetAfterItMoved_SaveFourHitFour")]
         public async Task TheForecast_PricesTheTargetsMovedState(bool moved, int expectedSave, int expectedHit)
@@ -529,6 +535,192 @@ namespace FDG.Tests
             AttackForecast forecast = Row(_requester.Ranged!, "Rifle", "Target").Forecast!;
             Assert.That((forecast.SaveRollNeeded, forecast.HitRollNeeded), Is.EqualTo((expectedSave, expectedHit)));
         }
+
+        // --- #480 review, finding 1: a reader is named only for the attack kind it can apply to ------------------
+
+        // A charge that contacts two units, through the real ChooseMeleeDefenderStage. Brutal Gunner (and its Enhanced
+        // complement, always true in melee) is shooting-only: a charger whose only closest-target rules are those gets no
+        // marks, no readers and no log line - before this, the request carried "Brutal Gunner" and a mark. A melee-capable
+        // rule beside it (Brutal) is still named, alone.
+        [TestCase("Gunner", null, TestName = "TheDefenderChooser_AGunnerOnlyCharger_SaysNothing")]
+        [TestCase("Gunner+Enhanced", null, TestName = "TheDefenderChooser_TheEnhancedGunnerComplement_IsNoReaderInMelee")]
+        [TestCase("Gunner+Brutal", "Brutal", TestName = "TheDefenderChooser_BrutalBesideAGunner_IsNamedAlone")]
+        public async Task TheDefenderChooser_NamesOnlyRulesThatCanApplyToACharge(string rules, string? expectedReaders)
+        {
+            DataBinding<UnitData> charger = Unit(_us, "Charger", Origin, Blade(), ChargerRules(rules));
+            DataBinding<UnitData> near = Enemy("Near", 4f, 0);
+            DataBinding<UnitData> far = Enemy("Far", 0.5f, 1, at: NearCentre);
+            var activation = new UnitActionContext(_ctx, charger);
+            activation.Reset(charger);
+            StandBetween(charger, near, far);
+
+            var combat = new CombatActionContext(_ctx, charger, isMelee: true, attackerMoved: true, isCharging: true,
+                activationContext: activation);
+            await ChooseDefender(combat, "Far");
+            ChooseMeleeDefenderRequest request = _requester.Melee!;
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(request.ValidOptions, Has.Count.EqualTo(2), "precondition: the charge contacts both");
+                Assert.That(request.ClosestTargetReaders, Is.EqualTo(expectedReaders));
+                if (expectedReaders == null)
+                {
+                    Assert.That(request.ClosestValidTargets, Is.Null, "no marks");
+                    Assert.That(_log.Entries.Where(e => e.Message.Contains("closest valid target")), Is.Empty,
+                        "no charge line");
+                }
+                else
+                {
+                    Assert.That(request.IsClosestValidTarget(near), Is.True);
+                    Assert.That(_log.Entries.Select(e => e.Message), Has.Some.EqualTo(
+                        "Charger charges Far, not the closest valid target - Near was nearer when the activation began " +
+                        "(read by Brutal)."));
+                }
+            });
+        }
+
+        // The charge preview (the main move request, through the real MovementStage) likewise: a Gunner-only mover gets no
+        // "- closest" marks; Brutal beside it does.
+        [TestCase("Gunner", null, TestName = "TheMoveRequest_AGunnerOnlyMover_MarksNothing")]
+        [TestCase("Gunner+Brutal", "Brutal", TestName = "TheMoveRequest_BrutalBesideAGunner_IsNamedAlone")]
+        public async Task TheMoveRequest_NamesOnlyRulesThatCanApplyToACharge(string rules, string? expectedReaders)
+        {
+            DataBinding<UnitData> charger = Unit(_us, "Charger", Origin, Blade(), ChargerRules(rules));
+            DataBinding<UnitData> near = Enemy("Near", 6f, 0);
+            Enemy("Far", 9f, 1);
+            var activation = new UnitActionContext(_ctx, charger);
+            activation.Reset(charger);
+            _requester.MoveEastInches = 1f;
+            await Move(activation);
+
+            DefineMovementPathRequest request = _requester.Move!;
+            Assert.That(request.ClosestTargetReaders, Is.EqualTo(expectedReaders));
+            if (expectedReaders == null) Assert.That(request.ClosestChargeTargets, Is.Null);
+            else Assert.That(request.ClosestChargeTargets, Is.EquivalentTo(new[] { near.GetValue().ID }));
+        }
+
+        // The other way round: a melee-only closest-target rule (none ships; and(isMelee, closest)) is not named on a shot,
+        // so the shoot rows carry no "closest" text for it; Brutal still is.
+        [TestCase(false, null, TestName = "TheShootRequest_AMeleeOnlyReader_IsNotNamed")]
+        [TestCase(true, "Brutal", TestName = "TheShootRequest_BrutalBesideAMeleeOnlyReader_IsNamedAlone")]
+        public async Task TheShootRequest_NamesOnlyRulesThatCanApplyToAShot(bool brutal, string? expectedReaders)
+        {
+            SpecialRuleDefinition[] rules = brutal
+                ? new[] { MeleeOnlyReader(), ClosestTarget361Definitions.ExtraHit() }
+                : new[] { MeleeOnlyReader() };
+            DataBinding<UnitData> shooter = Unit(_us, "Shooter", Origin, Gun("Rifle"), rules);
+            Enemy("Near", 6f, 0);
+            Enemy("Far", 12f, 1);
+            _requester.Shots.Enqueue(("Rifle", "Far"));
+
+            await Choose(new CombatActionContext(_ctx, shooter, isMelee: false));
+
+            Assert.That(_requester.Ranged!.ClosestTargetReaders, Is.EqualTo(expectedReaders));
+            if (expectedReaders == null)
+                Assert.That(_log.Entries.Where(e => e.Message.Contains("closest valid target")), Is.Empty);
+        }
+
+        // --- #480 review, test gap: the defender chooser after a REAL charge move ------------------------------------
+
+        // The charger (Charge 12" + a one-shot Fast grant: declared reach 16 + 3 = 19") moves 14.5" east through the real
+        // MovementStage (which records the declared budget, then spends the grant) into contact with A (17" at activation
+        // start) and B (just beyond A). A rival R stood 16" north - inside the declared reach, outside the 15" a budget
+        // recomputed after the move would give. The defender chooser's marks are the engine's judgement on the RECORDED
+        // budget: R was nearer and chargeable, so neither contacted unit is marked; with R at 20" (out of any reach) A is.
+        [TestCase(16f, false, TestName = "TheDefenderChooser_AfterARealMove_ReadsTheRecordedBudget_ARivalInReachWins")]
+        [TestCase(20f, true, TestName = "TheDefenderChooser_AfterARealMove_ARivalOutOfReach_LeavesTheNearerContactMarked")]
+        public async Task TheDefenderChooser_AfterARealMove(float rivalGap, bool expectAMarked)
+        {
+            DataBinding<UnitData> charger = Unit(_us, "Charger", Origin, Blade(), ClosestTarget361Definitions.ExtraHit());
+            GrantOnce(charger, "Fast");
+            DataBinding<UnitData> a = Enemy("A", 17f, 0);
+            Position aFront = a.GetValue().ModelBindings[0].GetValue().Position;
+            DataBinding<UnitData> b = Enemy("B", 0.5f, 1, at: aFront);
+            Enemy("Rival", rivalGap, 1);
+            var activation = new UnitActionContext(_ctx, charger);
+            activation.Reset(charger);
+            _requester.MoveEastInches = 14.5f;
+            await Move(activation);
+            Assert.That(activation.ChargeBudgetAtMove!.Unit, Is.EqualTo(16f).Within(0.001f),
+                "precondition: the real move recorded the declared budget");
+
+            var combat = new CombatActionContext(_ctx, charger, isMelee: true, attackerMoved: true, isCharging: true,
+                activationContext: activation);
+            await ChooseDefender(combat, "A");
+            ChooseMeleeDefenderRequest request = _requester.Melee!;
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(request.ValidOptions.Select(o => o.Name), Is.EquivalentTo(new[] { "A", "B" }),
+                    "precondition: the move contacts both");
+                Assert.That(request.IsClosestValidTarget(a), Is.EqualTo(expectAMarked));
+                Assert.That(request.IsClosestValidTarget(b), Is.False, "B was farther than A");
+            });
+        }
+
+        // --- #480 review, finding 2: the strike-back estimate prices the charger as moved --------------------------
+
+        // Engine parity. A Guarded (+1 Defense while unmoved) charger of three models without melee weapons - so its own swings kill
+        // nothing and the estimate's survivor step is out of the comparison - charges three Claws models 4" away. The
+        // estimate is taken BEFORE the charge, as the planner takes it; then the real MovementStage moves the charger
+        // (stamping MovedThisRound) and the real StrikeBackStage resolves the three Claws attacks: 1.5 hits at Defense 4,
+        // Guarded forfeit - 0.75 wounds. The estimate with chargerMoved (from the launch distance) says the same; the old
+        // default (the live, unmoved token) said 0.5.
+        [Test]
+        public async Task TheStrikeBackEstimate_MatchesTheRealStages_ForAGuardedCharger()
+        {
+            // Three models (so the wound allocation is a real choice and raises its request), in a file going west.
+            DataBinding<UnitData> charger = Unit(_us, "Guards", Enumerable.Range(0, 3)
+                    .Select(i => Model(new Position(Origin.x - i * 1.5f, Origin.z), Gun("Rifle"))).ToArray(),
+                NotMoved361Definitions.PlusDefense());
+            DataBinding<UnitData> claws = Enemy("Claws", 4f, 0, melee: true);
+            const float origin = 4f;
+            float Estimate(bool? chargerMoved) => FDG.Ai.Tactician.CombatMath.EstimateMelee(_ctx.RuleEvaluator, charger,
+                claws, chargeOriginInches: origin, chargerMoved: chargerMoved).DefenderReturn.ExpectedWounds;
+            float planned = Estimate(FDG.Ai.Tactician.CombatMath.ChargerMovedFrom(origin));
+            float live = Estimate(null);
+
+            var activation = new UnitActionContext(_ctx, charger);
+            activation.Reset(charger);
+            _requester.MoveEastInches = 2f;
+            await Move(activation);
+            Assert.That(charger.GetValue().Tokens.HasToken(TokenType.MovedThisRound), Is.True,
+                "precondition: the charge move stamped the token");
+            MoveIntoContact(charger, claws); // the scripted path stops short; stand it in base contact
+            var melee = new CombatActionContext(_ctx, charger, isMelee: true, isCharging: true);
+            melee.SetDefender(claws);
+            melee.SetInRangeAttackers(charger.ModelBindings());
+            melee.SetInRangeDefenders(claws.ModelBindings());
+            await StrikeBack(melee);
+            float resolved = _requester.Wounds.Single().TotalWoundsToAssign;
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(_requester.Wounds.Single().UnitReceivingWounds.GetValue().Name, Is.EqualTo("Guards"));
+                Assert.That(resolved, Is.EqualTo(0.75f).Within(0.0001f), "the strike-backs at a moved Guarded unit");
+                Assert.That(planned, Is.EqualTo(resolved).Within(0.0001f), "the pre-charge estimate agrees");
+                Assert.That(live, Is.EqualTo(0.5f).Within(0.0001f), "control: the unmoved token prices Guarded's +1");
+            });
+        }
+
+        private static SpecialRuleDefinition[] ChargerRules(string rules) => rules switch
+        {
+            "Gunner" => new[] { ClosestTarget361Definitions.Gunner() },
+            "Gunner+Enhanced" => new[] { ClosestTarget361Definitions.Gunner(), ClosestTarget361Definitions.EnhancedGunner() },
+            "Gunner+Brutal" => new[] { ClosestTarget361Definitions.Gunner(), ClosestTarget361Definitions.ExtraHit() },
+            _ => throw new System.ArgumentException(rules),
+        };
+
+        // A hypothetical melee-only closest-target rule (no supplement ships one): +1 extra hit on a 6 when charging the
+        // closest valid target.
+        private static SpecialRuleDefinition MeleeOnlyReader() => new("Melee Probe",
+            new[]
+            {
+                new HookEntry(EHookID.Shooting_OnHitRollComplete,
+                    new Condition.And(new Condition.IsMelee(), ClosestTarget361Definitions.Closest),
+                    new Effect.AddExtraHit(6, 1), ELifetime.ThisAttack),
+            },
+            System.Array.Empty<ActivatedAbility>());
 
         // --- helpers --------------------------------------------------------------------------------------------
 

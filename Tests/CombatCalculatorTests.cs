@@ -503,7 +503,9 @@ namespace FDG.Tests
         // #480 (OPR 3.6.1 "shoots/charges the closest valid target"): the input rides CombatMetadata.IsClosestValidTarget
         // into the real stages - Brutal's extra hit on a 6 appears with the tick (the default) and not without it, for a
         // shot and for a charge; a non-charging swing never carries it; the report names the reader so the screen offers
-        // the tick, and a plain attacker reports nothing.
+        // the tick, and a plain attacker reports nothing. (The "a farther target", unticked-charge, "swing" and plain-attacker
+        // asserts are controls - they hold without the #480 input; the ticked asserts and the reader name are what fail
+        // without it.)
         [Test]
         public void TheClosestTargetInput_ReachesTheRealStages_AndTheReportNamesTheReader()
         {
@@ -534,8 +536,36 @@ namespace FDG.Tests
             });
         }
 
+        // #480 review (finding 1): the readers are asked for the pane's attack kind - a shooting-only Brutal Gunner offers
+        // the tick in the shooting pane and not in the melee pane (charging or not), where its rule can never apply; its
+        // wounds there are the same either way. Brutal is offered in both.
+        [Test]
+        public void TheClosestTargetTick_IsOfferedOnlyForTheAttackKindAReaderCanApplyTo()
+        {
+            ArmyListFile gunners = Army(Unit("Gunners", 10, 4, 4, new[] { "Brutal Gunner" }, Rifle(10), Blade(10, attacks: 1)));
+            gunners.RuleDefinitions.Add(ClosestTarget361Definitions.Gunner());
+            ArmyListFile brutes = Army(Unit("Brutes", 10, 4, 4, new[] { "Brutal" }, Rifle(10), Blade(10, attacks: 1)));
+            brutes.RuleDefinitions.Add(ClosestTarget361Definitions.ExtraHit());
+            ArmyListFile targets = Army(Unit("Targets", 20, 4, 6));
+            var shot = new CombatSituation(DistanceInches: 12f);
+            var charge = new CombatSituation(ECombatMode.Melee, AttackerCharging: true);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(CombatCalculator.Run(gunners, targets, shot).ClosestTargetReaders, Is.EqualTo("Brutal Gunner"));
+                Assert.That(CombatCalculator.Run(gunners, targets, charge).ClosestTargetReaders, Is.Null,
+                    "shooting only: nothing to offer in the melee pane");
+                Assert.That(CombatCalculator.Run(gunners, targets, charge).ExpectedWounds,
+                    Is.EqualTo(CombatCalculator.Run(gunners, targets, charge with { TargetIsClosestValidTarget = false })
+                        .ExpectedWounds).Within(Tolerance), "precondition: the fact changes nothing in melee");
+                Assert.That(CombatCalculator.Run(brutes, targets, shot).ClosestTargetReaders, Is.EqualTo("Brutal"));
+                Assert.That(CombatCalculator.Run(brutes, targets, charge).ClosestTargetReaders, Is.EqualTo("Brutal"));
+            });
+        }
+
         // #480: the "Defender moved this round" tick covers the #479 family too - a 3.6.1 Guarded defender gets +1 Defense
-        // only while unmoved (the same token Artillery reads), and the report offers the tick for it.
+        // only while unmoved (the same token Artillery reads), and the report offers the tick for it. A PIN, not a #480
+        // change: the tick and its token overlay exist since #459 / #479 and this passes without any #480 code.
         [Test]
         public void TheDefenderMovedTick_CoversThe361HaventMovedFamily()
         {

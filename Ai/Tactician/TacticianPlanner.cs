@@ -72,7 +72,10 @@ namespace FDG.Ai.Tactician
         // above; the search's scratch planner begins an activation per unit it enumerates.
         private readonly Dictionary<DataReference, EnemyFacts> _enemyFacts = new();
         private readonly Dictionary<DataReference, MeleeEstimate> _meleeSelfVsEnemy = new();
-        private readonly Dictionary<DataReference, float> _meleeResult = new(); // #474 phase 3a
+        // #480 review: the approach term's own estimate (next round's charge: no closest-target verdict; charger moved).
+        private readonly Dictionary<DataReference, MeleeEstimate> _meleeApproachEstimate = new();
+        // #474 phase 3a; #480 review: keyed by (enemy, approach) - this activation's charge vs the approach forecast.
+        private readonly Dictionary<(DataReference Enemy, bool Approach), float> _meleeResult = new();
         private readonly Dictionary<DataReference, List<(float Low, float High, float Pass)>> _shotMoralePass = new(); // 3c
         // #474 phase 3b; #480: keyed by the moved assumption too (our own move switches Hive Bond-style +1 off).
         private readonly Dictionary<int, List<(float Low, float High, float Pass)>> _ownChargedPass = new(); // key: null / true / false = 0 / 1 / 2
@@ -82,14 +85,21 @@ namespace FDG.Ai.Tactician
         // comparisons ("charged from over 6 inches"), so one estimate answers for the whole span between two.
         // #480: and by whether we would be that enemy's closest valid target (its Brutal / Havocbound ... arms) and by
         // our hypothetical moved state (our Guarded / Changebound ... arms) - both depend on the candidate, not the enemy.
-        private readonly Dictionary<(DataReference Enemy, bool Closest, bool? DefenderMoved), List<MeleeInterval>>
-            _meleeEnemyVsSelf = new();
+        // #480 review: and the enemy's own moved state on our strike-backs (ChargerMoved - CombatMath.ChargerMovedFrom of
+        // the origin: a charge from beyond contact is a move). It is a function of the origin, but a step function at
+        // MovedThisRoundStamp.MinDistanceInches that DistanceThresholdProbe does not report, so it is keyed, not intervalled.
+        private readonly Dictionary<(DataReference Enemy, bool Closest, bool? DefenderMoved, bool? ChargerMoved),
+            List<MeleeInterval>> _meleeEnemyVsSelf = new();
 
         private readonly record struct MeleeInterval(float Low, float High, MeleeEstimate Estimate);
         // #442: base-to-base distance from the active unit (its transport while embarked) to each enemy at
         // activation START - the engine's charge-origin snapshot (UnitActionContext.SnapshotDistancesToEnemies).
         // Survives the activation-start move's memo reset, since the engine measured before that move too.
         private readonly Dictionary<DataReference, float> _chargeOrigins = new();
+        // #480 review: and per own model (UnitActionContext's per-model snapshot, #478 0a) - what the charge's "could
+        // legally charge" asks each model on its own budget. Null for an embarked unit (the transport's distance stands for
+        // every model, as in the engine). Kept across the activation-start move like _chargeOrigins.
+        private readonly Dictionary<DataReference, Dictionary<ModelID, float>?> _chargeModelOrigins = new();
 
         // #191 search perf: the three shooting estimates Score asks for per (candidate x enemy). Unlike
         // the melee pair above they are NOT board-fixed - each carries the candidate's endpoint through
@@ -355,6 +365,7 @@ namespace FDG.Ai.Tactician
             _enemyRoutes.Clear();
             _enemyFacts.Clear();
             _meleeSelfVsEnemy.Clear();
+            _meleeApproachEstimate.Clear();
             _meleeResult.Clear();
             _shotMoralePass.Clear();
             _ownChargedPass.Clear();
@@ -365,6 +376,7 @@ namespace FDG.Ai.Tactician
             _chargeClosest.Clear();
             _profileRange.Clear();
             _chargeOrigins.Clear();
+            _chargeModelOrigins.Clear();
             _shotEstimates.Clear();
             _objectiveProjections = null;
             _moveBudgets.Clear();
@@ -704,10 +716,15 @@ namespace FDG.Ai.Tactician
             Position here = Centroid(_activeUnit.GetValue());
             // #442: the engine snapshots charge origins at activation start, BEFORE this move - keep ours from then.
             var origins = new Dictionary<DataReference, float>();
+            var modelOrigins = new Dictionary<DataReference, Dictionary<ModelID, float>?>();
             foreach (DataBinding<UnitData> enemy in EnemyBindings(_activeUnit.GetValue().PlayerID))
+            {
                 origins[enemy.Reference] = ChargeOriginTo(enemy);
+                modelOrigins[enemy.Reference] = ChargeModelOriginsTo(enemy);
+            }
             BeginActivation(_activeUnit); // the triggered move changes the board every memo above was built on
             foreach (KeyValuePair<DataReference, float> origin in origins) _chargeOrigins[origin.Key] = origin.Value;
+            foreach (var origin in modelOrigins) _chargeModelOrigins[origin.Key] = origin.Value;
             if (best == null) return (ETriggeredMoveAim.NoClaim, default);
             if (best.Intent == EMacroIntent.Hold || Distance(here, best.ProjectedCentroid) < 0.5f)
             {
@@ -1919,10 +1936,11 @@ namespace FDG.Ai.Tactician
         }
 
         private void VerifyMeleeInterval(DataBinding<UnitData> enemyBinding, float origin, bool closest,
-            bool? defenderMoved, MeleeInterval interval)
+            bool? defenderMoved, bool? chargerMoved, MeleeInterval interval)
         {
             MeleeEstimate direct = CombatMath.EstimateMelee(_evaluator, enemyBinding, _activeUnit!,
-                chargeOriginInches: origin, chargeIsClosestTarget: closest, defenderMoved: defenderMoved);
+                chargeOriginInches: origin, chargeIsClosestTarget: closest, defenderMoved: defenderMoved,
+                chargerMoved: chargerMoved);
             MeleeEstimate memo = interval.Estimate;
             if (direct.AttackerAttack.ExpectedWounds != memo.AttackerAttack.ExpectedWounds
                 || direct.DefenderReturn.ExpectedWounds != memo.DefenderReturn.ExpectedWounds
@@ -1963,12 +1981,31 @@ namespace FDG.Ai.Tactician
         // #442: our charge into this enemy is launched from where we stand at activation start. #480: and is at the
         // closest valid target exactly when the engine's charge judgement says so from that same geometry
         // (OurChargeIsClosest) - a function of the enemy alone within the activation, so the enemy-only key holds.
+        // #480 review: the charge move stamps our MovedThisRound before the strike-backs, so they are priced at us as
+        // moved (our Guarded / Sturdy / Knightborn forfeit) unless the charge is launched from contact (not a move) - also
+        // a function of the enemy alone (ChargeOriginTo).
         private MeleeEstimate MeleeSelfVs(DataBinding<UnitData> enemyBinding)
         {
             if (_meleeSelfVsEnemy.TryGetValue(enemyBinding.Reference, out MeleeEstimate cached)) return cached;
+            float origin = ChargeOriginTo(enemyBinding);
             MeleeEstimate melee = CombatMath.EstimateMelee(_evaluator, _activeUnit!, enemyBinding,
-                chargeOriginInches: ChargeOriginTo(enemyBinding), chargeIsClosestTarget: OurChargeIsClosest(enemyBinding));
+                chargeOriginInches: origin, chargeIsClosestTarget: OurChargeIsClosest(enemyBinding),
+                chargerMoved: CombatMath.ChargerMovedFrom(origin));
             _meleeSelfVsEnemy[enemyBinding.Reference] = melee;
+            return melee;
+        }
+
+        // #480 review (finding 3): the fight the APPROACH term walks toward - next round's charge, a forecast. #480 D7:
+        // next-round forecasts price no closest-target bonus (this activation's verdict says nothing about next round's
+        // board - from out of reach every enemy was judged "closest"). The charger's strike-back exposure is priced as
+        // moved: a charge launched from beyond reach is certainly a move. Same origin as MeleeSelfVs (the planner's
+        // existing approximation of the launch distance).
+        private MeleeEstimate MeleeApproachEstimate(DataBinding<UnitData> enemyBinding)
+        {
+            if (_meleeApproachEstimate.TryGetValue(enemyBinding.Reference, out MeleeEstimate cached)) return cached;
+            MeleeEstimate melee = CombatMath.EstimateMelee(_evaluator, _activeUnit!, enemyBinding,
+                chargeOriginInches: ChargeOriginTo(enemyBinding), chargerMoved: true);
+            _meleeApproachEstimate[enemyBinding.Reference] = melee;
             return melee;
         }
 
@@ -1980,14 +2017,18 @@ namespace FDG.Ai.Tactician
         {
             // The origin stays quantised to half inches, as it always was; the memo then answers per interval.
             float origin = (int)MathF.Round(Math.Max(0f, chargeOriginInches) * 2f) / 2f;
-            var key = (enemyBinding.Reference, closest, defenderMoved);
+            // #480 review: the enemy's charge move stamps ITS MovedThisRound before our strike-backs (0 = contact or
+            // unknown: the live token).
+            bool? chargerMoved = CombatMath.ChargerMovedFrom(origin);
+            var key = (enemyBinding.Reference, closest, defenderMoved, chargerMoved);
             if (!_meleeEnemyVsSelf.TryGetValue(key, out List<MeleeInterval>? intervals))
                 _meleeEnemyVsSelf[key] = intervals = new List<MeleeInterval>(2);
             foreach (MeleeInterval interval in intervals)
             {
                 if (origin > interval.Low && origin <= interval.High)
                 {
-                    if (VerifyShotMemo) VerifyMeleeInterval(enemyBinding, origin, closest, defenderMoved, interval);
+                    if (VerifyShotMemo)
+                        VerifyMeleeInterval(enemyBinding, origin, closest, defenderMoved, chargerMoved, interval);
                     return interval.Estimate;
                 }
             }
@@ -1998,7 +2039,7 @@ namespace FDG.Ai.Tactician
             try
             {
                 melee = CombatMath.EstimateMelee(_evaluator, enemyBinding, _activeUnit!, chargeOriginInches: origin,
-                    chargeIsClosestTarget: closest, defenderMoved: defenderMoved);
+                    chargeIsClosestTarget: closest, defenderMoved: defenderMoved, chargerMoved: chargerMoved);
             }
             finally { DistanceThresholdProbe.End(previous); }
 
@@ -2023,6 +2064,30 @@ namespace FDG.Ai.Tactician
                 enemyBinding.GetValue());
             _chargeOrigins[enemyBinding.Reference] = origin;
             return origin;
+        }
+
+        /// <summary>
+        /// #480 review: the per-own-model twin of <see cref="ChargeOriginTo"/> (see <see cref="_chargeModelOrigins"/>),
+        /// measured on first ask with the engine's per-model measure; null for an embarked unit.
+        /// </summary>
+        private Dictionary<ModelID, float>? ChargeModelOriginsTo(DataBinding<UnitData> enemyBinding)
+        {
+            if (_chargeModelOrigins.TryGetValue(enemyBinding.Reference, out Dictionary<ModelID, float>? cached))
+                return cached;
+            UnitData self = _activeUnit!.GetValue();
+            Dictionary<ModelID, float>? origins = null;
+            if (TransportUtilities.GetTransportId(self) == null)
+            {
+                origins = new Dictionary<ModelID, float>();
+                foreach (IModel model in self.Models)
+                {
+                    if (!model.GetIsAlive()) continue;
+                    origins[model.ID] = UnitCompareUtilities.MinDistanceFromModelToUnit(model, enemyBinding.GetValue(),
+                        includeVertical: true);
+                }
+            }
+            _chargeModelOrigins[enemyBinding.Reference] = origins;
+            return origins;
         }
 
         // --- #480: the two 3.6.1 conditions at a candidate -------------------------------------------------------
@@ -2054,7 +2119,7 @@ namespace FDG.Ai.Tactician
         /// - one answer per endpoint (quarter-inch buckets) for every enemy. False, uncomputed, for a unit without a
         /// reader rule.
         /// </summary>
-        private bool OurShotIsClosest(DataBinding<UnitData> enemyBinding, float dx, float dz, bool attackerMoved)
+        internal bool OurShotIsClosest(DataBinding<UnitData> enemyBinding, float dx, float dz, bool attackerMoved)
         {
             if (!ActiveReadsClosest()) return false;
             var key = ((int)MathF.Round(dx * 4f), (int)MathF.Round(dz * 4f), attackerMoved);
@@ -2100,20 +2165,25 @@ namespace FDG.Ai.Tactician
         /// activation-start distances this planner snapshots (<see cref="ChargeOriginTo"/> - kept across an activation-start
         /// free move, as the engine's are) and the charge budget as it stands before the move (nothing is spent yet).
         /// </summary>
-        private bool OurChargeIsClosest(DataBinding<UnitData> enemyBinding)
+        internal bool OurChargeIsClosest(DataBinding<UnitData> enemyBinding)
         {
             if (!ActiveReadsClosest()) return false;
             if (_chargeClosest.TryGetValue(enemyBinding.Reference, out bool closest)) return closest;
             UnitData self = _activeUnit!.GetValue();
             var enemies = ScoreEnemies(self.PlayerID);
+            DataBinding<UnitData>? BindingOf(IUnit unit)
+            {
+                foreach (DataBinding<UnitData> binding in enemies)
+                    if (binding.GetValue().ID.Equals(unit.ID)) return binding;
+                return null;
+            }
             closest = ClosestTargetEstimate.IsClosestChargeTarget(_tableState, _evaluator, self, enemyBinding.GetValue(),
-                startDistance: unit =>
-                {
-                    foreach (DataBinding<UnitData> binding in enemies)
-                        if (binding.GetValue().ID.Equals(unit.ID)) return ChargeOriginTo(binding);
-                    return null;
-                },
-                terrain: TerrainSnapshot());
+                startDistance: unit => BindingOf(unit) is { } binding ? ChargeOriginTo(binding) : null,
+                terrain: TerrainSnapshot(),
+                // #480 review: per model, on each model's own budget - the engine's test (D5 corrected).
+                modelStartDistance: (unit, model) =>
+                    BindingOf(unit) is { } binding && ChargeModelOriginsTo(binding) is { } origins
+                        && origins.TryGetValue(model.ID, out float d) ? d : null);
             _chargeClosest[enemyBinding.Reference] = closest;
             return closest;
         }
@@ -2287,14 +2357,17 @@ namespace FDG.Ai.Tactician
 
         // The result of OUR charge on this enemy, in ValueFraction units: what its failed test is worth to us,
         // less what ours would cost. One evaluation per enemy per activation.
-        private float MeleeResultValue(DataBinding<UnitData> enemyBinding)
+        // #480 review: <paramref name="approach"/> - the approach term's forecast of next round's charge
+        // (MeleeApproachEstimate; our morale after it taken as moved) rather than this activation's.
+        private float MeleeResultValue(DataBinding<UnitData> enemyBinding, bool approach = false)
         {
             if (TacticianWeights.MeleeResult == 0f) return 0f;
-            if (_meleeResult.TryGetValue(enemyBinding.Reference, out float cached)) return cached;
+            var memoKey = (enemyBinding.Reference, approach);
+            if (_meleeResult.TryGetValue(memoKey, out float cached)) return cached;
 
             UnitData self = _activeUnit!.GetValue();
             UnitData enemy = enemyBinding.GetValue();
-            MeleeEstimate melee = MeleeSelfVs(enemyBinding);
+            MeleeEstimate melee = approach ? MeleeApproachEstimate(enemyBinding) : MeleeSelfVs(enemyBinding);
             float dealt = melee.AttackerAttack.ExpectedWounds;
             float taken = melee.DefenderReturn.ExpectedWounds;
             float margin = melee.ExpectedWoundsMargin;
@@ -2314,12 +2387,12 @@ namespace FDG.Ai.Tactician
                 // Morale Test after it is taken as moved: Hive Bond-style +1 is off.
                 float pass = TacticalAnalysis.MoralePassChance(_tableState, _evaluator, self,
                     Rules.Foundation.EMoraleTestCause.Melee,
-                    assumed: MovedAssumption(ChargeOriginTo(enemyBinding) > MovedThisRoundStamp.MinDistanceInches ? true : null));
+                    assumed: MovedAssumption(approach ? true : CombatMath.ChargerMovedFrom(ChargeOriginTo(enemyBinding))));
                 value -= lose * MeleeLossShare(self, taken, pass) * TacticalAnalysis.UnitValue(self) / 100f;
             }
 
             value *= TacticianWeights.MeleeResult;
-            _meleeResult[enemyBinding.Reference] = value;
+            _meleeResult[memoKey] = value;
             return value;
         }
 
@@ -2330,12 +2403,13 @@ namespace FDG.Ai.Tactician
 
             UnitData self = _activeUnit!.GetValue();
             UnitData enemy = enemyBinding.GetValue();
-            MeleeEstimate melee = MeleeSelfVs(enemyBinding);
-            // #474 phase 3a: the fight a unit walks toward is the fight the charge candidate will price.
+            // #474 phase 3a: the fight a unit walks toward is the fight the charge candidate will price. #480 review: next
+            // round's, so with the forecast defaults (MeleeApproachEstimate - no closest-target verdict from this activation).
+            MeleeEstimate melee = MeleeApproachEstimate(enemyBinding);
             (float, float) result = (
                 ValueFraction(melee.AttackerAttack.ExpectedWounds, enemy)
                     - ValueFraction(melee.DefenderReturn.ExpectedWounds, self)
-                    + MeleeResultValue(enemyBinding),
+                    + MeleeResultValue(enemyBinding, approach: true),
                 MovementRuleQueries.EffectiveChargeDistanceAgainst(self, enemy,
                     BudgetsOf(_activeUnit!).Charge, _evaluator));
             _meleeApproach[enemyBinding.Reference] = result;

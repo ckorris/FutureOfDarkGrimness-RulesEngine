@@ -198,9 +198,9 @@ namespace FDG.Tests
             IUnit unit = harness.BuildUnit("P1", 1, ClosestTarget361Definitions.ExtraHit().Name);
             ((UnitData)unit).AttachRuleDefinition(new ResolvedRule(aura.Name, aura));
 
-            Assert.That(ConditionReadership.ClosestTargetReaders(unit, harness.Resolver),
+            Assert.That(ConditionReadership.ClosestTargetReaders(unit, harness.Resolver, melee: null),
                 Is.EqualTo(new[] { "Brutal", "Enhanced Brutal" }));
-            Assert.That(ConditionReadership.ClosestTargetReaders(_attacker, harness.Resolver), Is.Empty);
+            Assert.That(ConditionReadership.ClosestTargetReaders(_attacker, harness.Resolver, melee: null), Is.Empty);
         }
 
         // #478 correction 0d: "read by ..." names only what can apply. An unpicked Versatile option is not named (the pick
@@ -216,20 +216,84 @@ namespace FDG.Tests
             harness.Register(ClosestTarget361Definitions.EnhancedExtraHit());
 
             IUnit versatile = harness.BuildUnit("P1", 1, "Versatile Warrior", "Enhanced Versatile Warrior");
-            Assert.That(ConditionReadership.ClosestTargetReaders(versatile, harness.Resolver), Is.Empty,
+            Assert.That(ConditionReadership.ClosestTargetReaders(versatile, harness.Resolver, melee: null), Is.Empty,
                 "nothing picked yet: neither helper applies, so the Enhanced complement has no base either");
-            Assert.That(ConditionReadership.ClosestTargetReaders(versatile, harness.Resolver, includeUnpickedOptions: true),
+            Assert.That(ConditionReadership.ClosestTargetReaders(versatile, harness.Resolver, melee: null,
+                    includeUnpickedOptions: true),
                 Is.EquivalentTo(new[] { "Enhanced Versatile Warrior", "Versatile Warrior (Piercing)",
-                    "Versatile Warrior (Precision)" }), "what a pick COULD make relevant (the Calculator's question)");
+                    "Versatile Warrior (Precision)" }), "what a pick COULD make relevant (kept for a future pick input; no production caller asks - #480 D13)");
 
             versatile.Tokens.AddToken(new Token(TokenType.RuleGrant, 1, new TokenClearTrigger.ManualOnly(),
                 Payload: new TokenPayload.RuleGrant("Versatile Warrior (Precision)", ELifetime.ThisActivation)));
-            Assert.That(ConditionReadership.ClosestTargetReaders(versatile, harness.Resolver),
+            Assert.That(ConditionReadership.ClosestTargetReaders(versatile, harness.Resolver, melee: null),
                 Is.EquivalentTo(new[] { "Enhanced Versatile Warrior", "Versatile Warrior (Precision)" }), "the pick made");
 
             IUnit enhancedOnly = harness.BuildUnit("P1", 1, "Enhanced Brutal");
-            Assert.That(ConditionReadership.ClosestTargetReaders(enhancedOnly, harness.Resolver), Is.Empty,
+            Assert.That(ConditionReadership.ClosestTargetReaders(enhancedOnly, harness.Resolver, melee: null), Is.Empty,
                 "Enhanced Brutal without Brutal is inert");
+        }
+
+        // #480 review (finding 1): with the attack kind known, a rule is a reader only when its condition still depends on
+        // the fact once the kind is substituted. Brutal Gunner (and(not(isMelee), closest, 6)) reads it on a shot and not
+        // on a charge; its Enhanced complement (not(and(not(isMelee), closest))) likewise - always true in melee; Brutal
+        // reads it on both; a melee-only shape (and(isMelee, closest)) only on a charge. Null asks about either kind.
+        [Test]
+        public void TheReaders_WithAKnownAttackKind_SkipRulesTheKindDecides()
+        {
+            var harness = new TestRuleHarness();
+            harness.Register(ClosestTarget361Definitions.Gunner());
+            harness.Register(ClosestTarget361Definitions.EnhancedGunner());
+            harness.Register(ClosestTarget361Definitions.ExtraHit());
+            var meleeOnly = new SpecialRuleDefinition("Melee Probe",
+                new[]
+                {
+                    new HookEntry(EHookID.Shooting_OnHitRollComplete,
+                        new Condition.And(new Condition.IsMelee(), ClosestTarget361Definitions.Closest),
+                        new Effect.AddExtraHit(6, 1), ELifetime.ThisAttack),
+                },
+                System.Array.Empty<ActivatedAbility>());
+            harness.Register(meleeOnly);
+
+            IUnit gunners = harness.BuildUnit("P1", 1, "Brutal Gunner", "Enhanced Brutal Gunner");
+            IUnit both = harness.BuildUnit("P1", 1, "Brutal Gunner", "Brutal");
+            IUnit brawlers = harness.BuildUnit("P1", 1, "Melee Probe");
+            IReadOnlyList<string> Readers(IUnit unit, bool? melee) =>
+                ConditionReadership.ClosestTargetReaders(unit, harness.Resolver, melee);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(Readers(gunners, false), Is.EqualTo(new[] { "Brutal Gunner", "Enhanced Brutal Gunner" }));
+                Assert.That(Readers(gunners, true), Is.Empty, "neither the Gunner nor its complement depends on it in melee");
+                Assert.That(Readers(gunners, null), Is.EqualTo(new[] { "Brutal Gunner", "Enhanced Brutal Gunner" }));
+                Assert.That(Readers(both, true), Is.EqualTo(new[] { "Brutal" }));
+                Assert.That(Readers(both, false), Is.EqualTo(new[] { "Brutal Gunner", "Brutal" }));
+                Assert.That(Readers(brawlers, false), Is.Empty, "a melee-only reader is not named on a shot");
+                Assert.That(Readers(brawlers, true), Is.EqualTo(new[] { "Melee Probe" }));
+            });
+        }
+
+        // The simplifier itself: isMelee folds to the kind, isCharging to false on a shot (a shot is never a charge),
+        // and/or/not propagate constants; every other leaf stays.
+        [Test]
+        public void UnderKind_FoldsTheKindLeaves_AndKeepsTheRest()
+        {
+            Condition closest = ClosestTarget361Definitions.Closest;
+            var gunner = new Condition.And(new Condition.Not(new Condition.IsMelee()), closest);
+            var enhanced = new Condition.Not(gunner);
+            var charging = new Condition.And(new Condition.IsCharging(), closest);
+            Assert.Multiple(() =>
+            {
+                Assert.That(ConditionReadership.UnderKind(gunner, melee: true), Is.EqualTo(((bool?)false, (Condition?)null)));
+                Assert.That(ConditionReadership.UnderKind(gunner, melee: false), Is.EqualTo(((bool?)null, (Condition?)closest)));
+                Assert.That(ConditionReadership.UnderKind(enhanced, melee: true), Is.EqualTo(((bool?)true, (Condition?)null)));
+                Assert.That(ConditionReadership.UnderKind(enhanced, melee: false).Residual,
+                    Is.EqualTo(new Condition.Not(closest)));
+                Assert.That(ConditionReadership.UnderKind(charging, melee: false).Constant, Is.False);
+                Assert.That(ConditionReadership.UnderKind(charging, melee: true).Residual, Is.EqualTo(charging),
+                    "a melee swing may or may not be a charge");
+                Assert.That(ConditionReadership.UnderKind(new Condition.Or(new Condition.IsMelee(), closest), true).Constant,
+                    Is.True);
+            });
         }
 
         private static SpecialRuleDefinition Probe(EHookID hook, Condition condition) => new("Probe",

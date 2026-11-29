@@ -739,7 +739,7 @@ namespace FDG.Stages
             _chargeClosest = (defender.ID, closest);
 
             IReadOnlyList<string> readers = ConditionReadership.ClosestTargetReaders(AttackingUnit.GetValue(),
-                GameContext.RuleEvaluator.RuleResolver);
+                GameContext.RuleEvaluator.RuleResolver, melee: true);
             if (readers.Count > 0)
             {
                 string who = string.Join(", ", readers);

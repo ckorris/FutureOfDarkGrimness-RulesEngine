@@ -140,7 +140,7 @@ namespace FDG.Stages
             // #478: who reads the mark - named on the request (resolvers show "closest" only for such a unit) and in
             // the log line when a weapon is aimed.
             IReadOnlyList<string> closestReaders = Rules.Dispatch.ConditionReadership.ClosestTargetReaders(
-                context.AttackingUnit.GetValue(), GameContext.RuleEvaluator.RuleResolver);
+                context.AttackingUnit.GetValue(), GameContext.RuleEvaluator.RuleResolver, melee: false);
 
             if (!HasAnyFireableOption(weaponOptions))
             {

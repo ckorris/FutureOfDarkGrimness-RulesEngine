@@ -151,7 +151,20 @@ namespace FDG.Stages
         /// distances (an embarked charger) the unit distance stands for every model.
         /// </summary>
         private static bool CouldHaveCharged(IUnit charger, IUnit enemy, float unitDistance, ChargeBudget budget,
-            IUnitActionContext activation, RuleEvaluator evaluator)
+            IUnitActionContext activation, RuleEvaluator evaluator) =>
+            CouldReachToCharge(charger, enemy, unitDistance, budget,
+                model => activation.TryGetActivationStartModelDistanceTo(enemy.ID, model.ID, out float d) ? d : null,
+                evaluator);
+
+        /// <summary>
+        /// #480 review: <see cref="CouldHaveCharged"/>'s core, shared with the AI's estimate (<c>ClosestTargetEstimate</c>)
+        /// so both ask "could SOME model reach melee range of <paramref name="enemy"/> on its OWN budget" the same way:
+        /// each living model's distance (<paramref name="modelDistance"/>, null = not measured) against its own
+        /// <see cref="ChargeBudget.For"/> less the enemy's charge-range debuffs, plus the 3" melee range; with no per-model
+        /// distance at all (an embarked charger) the unit distance against the largest budget.
+        /// </summary>
+        public static bool CouldReachToCharge(IUnit charger, IUnit enemy, float unitDistance, ChargeBudget budget,
+            System.Func<IModel, float?> modelDistance, RuleEvaluator evaluator)
         {
             Dictionary<float, float>? reachByBudget = null;
             float ReachOn(float modelBudget)
@@ -170,9 +183,9 @@ namespace FDG.Stages
             foreach (IModel model in charger.Models)
             {
                 if (!model.GetIsAlive()) continue;
-                if (!activation.TryGetActivationStartModelDistanceTo(enemy.ID, model.ID, out float modelDistance)) continue;
+                if (modelDistance(model) is not float distance) continue;
                 anyPerModel = true;
-                if (modelDistance <= ReachOn(budget.For(model.ID))) return true;
+                if (distance <= ReachOn(budget.For(model.ID))) return true;
             }
             return !anyPerModel && unitDistance <= ReachOn(budget.Max);
         }

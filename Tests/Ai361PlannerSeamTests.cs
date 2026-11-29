@@ -213,7 +213,8 @@ namespace FDG.Tests
             });
         }
 
-        private (TacticianPlanner Planner, DataBinding<UnitData> Unit) PostAttackScene(SpecialRuleDefinition? rule)
+        private (TacticianPlanner Planner, DataBinding<UnitData> Unit) PostAttackScene(SpecialRuleDefinition? rule,
+            bool decide = true)
         {
             SetUp();
             DataBinding<UnitData> self = Line(_us, "Riflemen", 16.9f, 10f, 3, Rifle(),
@@ -222,8 +223,121 @@ namespace FDG.Tests
             _store.Create(new ObjectiveData(new Position(18f, 40f), _store));
             var planner = new TacticianPlanner(_table, _evaluator);
             planner.BeginActivation(self);
-            planner.ChooseAction(new[] { Stages.ChooseActionStage.SHOOT_CHOICE_NAME });
+            if (decide) planner.ChooseAction(new[] { Stages.ChooseActionStage.SHOOT_CHOICE_NAME });
             return (planner, self);
+        }
+
+        // --- #480 review ------------------------------------------------------------------------------------------
+
+        // Finding 2: our charge move stamps MovedThisRound before the enemy strikes back, so a Guarded charger (+1 Defense
+        // while unmoved) takes the strike-backs exactly as a plain twin does - its charge is priced so. (Before: the
+        // estimate read the live, unmoved token and priced the Guarded charger's exchange better.)
+        [Test]
+        public void OurCharge_AGuardedCharger_TakesTheStrikeBacksAsMoved_LikeAPlainTwin()
+        {
+            float guarded = GuardedChargeOffense(NotMoved361Definitions.PlusDefense());
+            float plain = GuardedChargeOffense(null);
+            Assert.That(guarded, Is.EqualTo(plain).Within(0.0001f), $"guarded={guarded:F4} plain={plain:F4}");
+        }
+
+        private float GuardedChargeOffense(SpecialRuleDefinition? rule)
+        {
+            SetUp();
+            DataBinding<UnitData> self = Line(_us, "Chargers", 30f, 10f, 5, Blade(),
+                rule == null ? System.Array.Empty<SpecialRuleDefinition>() : new[] { rule });
+            DataBinding<UnitData> enemy = Line(_them, "Blades", 30f, 15f, 5, Blade());
+            var planner = new TacticianPlanner(_table, _evaluator);
+            planner.BeginActivation(self);
+            planner.Score(new MacroAction(EMacroIntent.ChargeToContact, "test", EActionType.Charge,
+                new List<ModelMoveEntry>(), EFeasibility.Reachable, Centroid(enemy.GetValue()),
+                TargetEnemy: enemy.GetValue()));
+            return planner.LastScoreTerms.Offense;
+        }
+
+        // Finding 2, the mirror: an enemy's charge into our holding unit moves it, so OUR strike-backs hit it as moved -
+        // a Guarded enemy charger is no harder to strike back at than a plain one. Priced through the #474 phase 3b term
+        // (our Morale Test after losing that melee reads the exchange margin), switched on here as in the Hive Bond case.
+        [Test]
+        public void BeingCharged_OurStrikeBacks_HitAGuardedChargerAsMoved()
+        {
+            TacticianWeights.ChargedResult = 1f;
+            float guarded = HoldRetaliationFrom(NotMoved361Definitions.PlusDefense());
+            float plain = HoldRetaliationFrom(null);
+            Assert.That(guarded, Is.EqualTo(plain).Within(0.00001f), $"guarded={guarded:F5} plain={plain:F5}");
+        }
+
+        private float HoldRetaliationFrom(SpecialRuleDefinition? enemyRule)
+        {
+            SetUp();
+            DataBinding<UnitData> self = Line(_us, "Defenders", 30f, 10f, 5, Blade());
+            Line(_them, "Brutes", 31.1f, 20f, 3, Blade(),
+                enemyRule == null ? System.Array.Empty<SpecialRuleDefinition>() : new[] { enemyRule });
+            var planner = new TacticianPlanner(_table, _evaluator);
+            planner.BeginActivation(self);
+            planner.Score(Hold(self));
+            return planner.LastScoreTerms.Retaliation;
+        }
+
+        // Finding 3: the approach term prices NEXT round's charge, so it takes no closest-target verdict from this
+        // activation (#480 D7). Both enemies stand beyond our 15" charge reach (A 18" north, B 28" east); the engine's
+        // charge core judged each "closest" (nothing nearer is chargeable), so both approaches were priced with Brutal's
+        // extra hits. Now a Brutal unit's approach is worth exactly what its plain twin's is.
+        [TestCase("A", TestName = "TheApproach_ToAnOutOfReachEnemy_PricesNoClosestBonus_A")]
+        [TestCase("B", TestName = "TheApproach_ToAnOutOfReachEnemy_PricesNoClosestBonus_B")]
+        public void TheApproach_PricesNoClosestTargetBonus(string toward)
+        {
+            float brutal = ApproachToward(withBrutal: true, toward);
+            float plain = ApproachToward(withBrutal: false, toward);
+            Assert.That(plain, Is.GreaterThan(0.0001f), "precondition: the approach is worth something");
+            Assert.That(brutal, Is.EqualTo(plain).Within(0.0001f), $"brutal={brutal:F4} plain={plain:F4}");
+        }
+
+        private float ApproachToward(bool withBrutal, string toward)
+        {
+            SetUp();
+            DataBinding<UnitData> self = Line(_us, "Chargers", 30f, 10f, 3, Blade(), withBrutal
+                ? new[] { ClosestTarget361Definitions.ExtraHit() } : System.Array.Empty<SpecialRuleDefinition>());
+            // Five unarmed models each, so the extra hits are not capped away by the target's remaining wounds.
+            Line(_them, "A", 28.9f, 29f, 5, null);
+            Line(_them, "B", 59.1f, 10f, 5, null);
+            Position from = Centroid(self.GetValue());
+            Position end = toward == "A" ? new Position(from.x, from.z + 6f) : new Position(from.x + 6f, from.z);
+            var planner = new TacticianPlanner(_table, _evaluator);
+            planner.BeginActivation(self);
+            planner.Score(Advance(self, end));
+            return planner.LastScoreTerms.Approach;
+        }
+
+        // D10 (untested before the review): the end-of-activation free move (Dash) - the activation is decided (a plan
+        // exists) and no attack was chosen. With the post-attack switch at its shipped 0, a Guarded unit's free move is
+        // the planner's (it would forfeit +1 Defense) and it declines; before the activation is decided there is no claim
+        // (the move would be aimed blind); a plain unit's stays with the fallback.
+        [Test]
+        public void TheEndOfActivationFreeMove_ADecidedActivationWithoutAnAttack_IsAimed()
+        {
+            TacticianWeights.PostAttackMove = 0f;
+            TacticianWeights.MoveObjectiveApproach = 0.06f;
+            (TacticianPlanner guarded, DataBinding<UnitData> guards) = PostAttackScene(NotMoved361Definitions.PlusDefense(),
+                decide: false);
+            List<Position>? undecided = guarded.AimPostAttackMove(guards, 3f);
+            string? action = guarded.ChooseAction(new[]
+            {
+                Stages.ChooseActionStage.MOVEMENT_CHOICE_NAME, Stages.ChooseActionStage.PASS_CHOICE_NAME,
+            });
+            List<Position>? decided = guarded.AimPostAttackMove(guards, 3f);
+            (TacticianPlanner plain, DataBinding<UnitData> plains) = PostAttackScene(null, decide: false);
+            plain.ChooseAction(new[] { Stages.ChooseActionStage.MOVEMENT_CHOICE_NAME, Stages.ChooseActionStage.PASS_CHOICE_NAME });
+            List<Position>? plainDecided = plain.AimPostAttackMove(plains, 3f);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(action, Is.Not.EqualTo(Stages.ChooseActionStage.SHOOT_CHOICE_NAME)
+                    .And.Not.EqualTo(Stages.ChooseActionStage.CHARGE_CHOICE_NAME), "precondition: no attack chosen");
+                Assert.That(undecided, Is.Null, "no plan yet: no claim");
+                Assert.That(decided, Is.Not.Null.And.Empty,
+                    "decided without an attack: aimed, and staying (keeping +1 Defense) beats the marker");
+                Assert.That(plainDecided, Is.Null, "switch off, nothing to forfeit: the fallback keeps the move");
+            });
         }
 
         // --- memo exactness -------------------------------------------------------------------------------------

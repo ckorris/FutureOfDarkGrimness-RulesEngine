@@ -22,8 +22,10 @@ namespace FDG.Ai.Tactician
     /// chooser's action gates (split-fire limit, spent Limited, resolve-first, Quick Shot marks, Instinctive), which
     /// only remove targets, and the sight-blocking of OTHER enemy units' bases (the caller's blocker list decides).</item>
     /// <item><b>Charging</b> - <see cref="ClosestValidTarget.IsClosestChargeTargetAmong"/> itself, with the caller's
-    /// distances and a per-enemy reach of the charger's largest per-model charge budget (a joined Fast hero) less that
-    /// enemy's charge-range debuffs, plus the 3" melee range.</item>
+    /// distances, and the engine's own per-model reach test (<see cref="ClosestValidTarget.CouldReachToCharge"/>): each
+    /// living model's distance to the enemy against that model's own charge budget (a joined Fast hero) less the enemy's
+    /// charge-range debuffs, plus the 3" melee range (#480 review: first built as the unit's minimum distance against
+    /// the largest per-model budget, which over-counted reach).</item>
     /// </list>
     /// The disagreement with the stage's own marks is measured by <c>ClosestTargetEstimateParityTests</c>.
     /// </summary>
@@ -35,7 +37,7 @@ namespace FDG.Ai.Tactician
         /// which also keeps the Tactician's shot memo from splitting entries on an input nothing reads.
         /// </summary>
         public static bool Reads(IUnit unit, RuleEvaluator evaluator) =>
-            ConditionReadership.ClosestTargetReaders(unit, evaluator.RuleResolver).Count > 0;
+            ConditionReadership.ClosestTargetReaders(unit, evaluator.RuleResolver, melee: null).Count > 0;
 
         /// <summary>
         /// The enemy units that would be <paramref name="attacker"/>'s closest valid target for a shot, with the attacker's
@@ -121,12 +123,15 @@ namespace FDG.Ai.Tactician
 
         /// <summary>
         /// Whether <paramref name="target"/> would be <paramref name="charger"/>'s closest valid target for a charge launched
-        /// from where both stand now (the activation-start geometry the engine judges from) - the engine's charge core with
-        /// these distances. <paramref name="startDistance"/> overrides the measured distance per unit (the planner's
-        /// activation-start snapshot, kept across an activation-start free move); null measures now.
+        /// from where both stand now (the activation-start geometry the engine judges from) - the engine's charge core and
+        /// its per-model reach test with these distances. <paramref name="startDistance"/> overrides the measured distance
+        /// per unit and <paramref name="modelStartDistance"/> per (enemy, own model) (the planner's activation-start
+        /// snapshot, kept across an activation-start free move); null measures now (per model with the engine's measure,
+        /// none for an embarked charger, whose transport's distance stands for every model, as in the engine).
         /// </summary>
         public static bool IsClosestChargeTarget(ITableState table, RuleEvaluator evaluator, IUnit charger, IUnit target,
-            System.Func<IUnit, float?>? startDistance = null, IReadOnlyList<ITerrain>? terrain = null)
+            System.Func<IUnit, float?>? startDistance = null, IReadOnlyList<ITerrain>? terrain = null,
+            System.Func<IUnit, IModel, float?>? modelStartDistance = null)
         {
             float? Measure(IUnit unit) => startDistance?.Invoke(unit)
                 ?? (TacticalAnalysis.AreAllied(table, charger.PlayerID, unit.PlayerID) || !unit.GetIsOnBattlefield()
@@ -134,12 +139,34 @@ namespace FDG.Ai.Tactician
                     : TacticalAnalysis.ChargeOriginDistance(table, charger, unit));
             if (Measure(target) is not float targetDistance) return false;
 
-            float budget = MaxChargeBudget(charger, evaluator, terrain);
+            modelStartDistance ??= ModelDistanceNow(charger);
+            ChargeBudget? budget = null;
             return ClosestValidTarget.IsClosestChargeTargetAmong(charger, target, targetDistance, table.Units.Objects,
                 Measure,
-                (enemy, distance) => distance <= MovementRuleQueries.EffectiveChargeDistanceAgainst(charger, enemy, budget,
-                    evaluator) + GameWideConstants.MELEE_RANGE_INCHES_HORIZONTAL,
+                (enemy, distance) => ClosestValidTarget.CouldReachToCharge(charger, enemy, distance,
+                    budget ??= ChargeBudgetOf(charger, evaluator, terrain), model => modelStartDistance(enemy, model),
+                    evaluator),
                 out _);
+        }
+
+        /// <summary>
+        /// Each own model's distance to an enemy now - the engine's per-model snapshot measure
+        /// (<see cref="UnitCompareUtilities.MinDistanceFromModelToUnit"/>, 3D) - or none for an embarked unit.
+        /// </summary>
+        public static System.Func<IUnit, IModel, float?> ModelDistanceNow(IUnit charger) =>
+            TransportUtilities.GetTransportId(charger) != null
+                ? (_, _) => null
+                : (enemy, model) => UnitCompareUtilities.MinDistanceFromModelToUnit(model, enemy, includeVertical: true);
+
+        /// <summary>The unit's charge budget as the AI computes it - the unit scalar and each living model's own (#093),
+        /// the engine's <see cref="ChargeBudget"/> shape.</summary>
+        public static ChargeBudget ChargeBudgetOf(IUnit unit, RuleEvaluator evaluator,
+            IReadOnlyList<ITerrain>? terrain = null)
+        {
+            var perModel = new Dictionary<ModelID, float>();
+            foreach (var (model, budget) in MovementRuleQueries.PerModelMoveBudgets(unit, evaluator, terrain))
+                perModel[model] = budget.Charge;
+            return new ChargeBudget(TacticalAnalysis.ChargeBudget(unit, evaluator, terrain), perModel);
         }
 
         /// <summary>
@@ -185,15 +212,6 @@ namespace FDG.Ai.Tactician
         {
             float dx = a.x - b.x, dz = a.z - b.z;
             return System.Math.Max(0f, System.MathF.Sqrt(dx * dx + dz * dz) - spreadA - spreadB);
-        }
-
-        /// <summary>The largest charge budget of any living model (#093 per-model budgets), the unit's otherwise.</summary>
-        public static float MaxChargeBudget(IUnit unit, RuleEvaluator evaluator, IReadOnlyList<ITerrain>? terrain = null)
-        {
-            float best = TacticalAnalysis.ChargeBudget(unit, evaluator, terrain);
-            foreach (var budget in MovementRuleQueries.PerModelMoveBudgets(unit, evaluator, terrain).Values)
-                best = System.Math.Max(best, budget.Charge);
-            return best;
         }
 
         private static List<IUnit> Enemies(ITableState table, PlayerID us)

@@ -255,9 +255,11 @@ namespace FDG.Ai.Tactician.Resolvers
                 {
                     // #442: the next activation's charge launches from about here (arriver not yet on the table:
                     // the victim's spread and a base off the centroid distance).
+                    // #480 review: that charge is a move, so the victim's strike-backs hit the arriver as moved.
+                    float origin = Math.Max(0f, distance - TacticalAnalysis.Spread(victim.GetValue()) - 1f);
                     MeleeEstimate melee = CombatMath.EstimateMelee(_evaluator, arriver, victim,
-                        chargeOriginInches: Math.Max(0f, distance - TacticalAnalysis.Spread(victim.GetValue()) - 1f),
-                        chargeIsClosestTarget: victimIsClosest);
+                        chargeOriginInches: origin, chargeIsClosestTarget: victimIsClosest,
+                        chargerMoved: CombatMath.ChargerMovedFrom(origin));
                     damage = Math.Max(damage,
                         ValueFraction(melee.AttackerAttack.ExpectedWounds, victim.GetValue())
                         - ValueFraction(melee.DefenderReturn.ExpectedWounds, arriver.GetValue()));

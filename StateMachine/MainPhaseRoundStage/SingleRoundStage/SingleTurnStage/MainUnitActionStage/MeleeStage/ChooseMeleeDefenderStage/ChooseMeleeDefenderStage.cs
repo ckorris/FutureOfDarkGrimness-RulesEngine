@@ -134,7 +134,7 @@ namespace FDG.Stages
             // the closest valid target (the engine's own judgement, the value the swings will carry) and names the rules
             // that read it. Only for a charger with such a rule; otherwise both stay null and resolvers say nothing.
             IReadOnlyList<string> closestReaders = Rules.Dispatch.ConditionReadership.ClosestTargetReaders(
-                context.AttackingUnit.GetValue(), GameContext.RuleEvaluator.RuleResolver);
+                context.AttackingUnit.GetValue(), GameContext.RuleEvaluator.RuleResolver, melee: true);
             List<UnitID>? closestTargets = closestReaders.Count == 0 ? null
                 : validDefenders.Where(option => context.WouldChargeAtClosestValidTarget(option.Option.GetValue()))
                     .Select(option => option.Option.GetValue().ID).ToList();

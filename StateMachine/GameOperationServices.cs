@@ -192,9 +192,14 @@ namespace FDG.Stages
         // on-failure effect - but for ONE target and with its own log line, since a unit rule announces
         // itself rather than riding a spell banner.
         //
-        // The on-failure effect is resolved against the failing unit as both bearer and target, then its
-        // operations are applied AND executed: the corpus consequences are a token grant (fatigue) and an
-        // imperative move, and the two filters are disjoint, so running both is safe for either.
+        // The on-failure effect is resolved with the CASTER / rule holder (`bearer`) as the invocation's bearer and the
+        // failing unit as its target, then its operations are applied AND executed: the corpus consequences are a token
+        // grant (fatigue) and an imperative move, and the two filters are disjoint, so running both is safe for either.
+        // The bearer choice is load-bearing (#479): Effect.TriggeredMove marks its move as the unit's OWN move only when
+        // the moving unit IS the invocation's bearer (EffectiveTarget.ID == Bearer.ID), and only an own move stamps
+        // MovedThisRound - so a Mind Control / Deep Hypnosis victim, moved here with the enemy caster as bearer, keeps
+        // its "haven't activated and moved" bonuses. Resolving with the victim as its own bearer would make every forced
+        // move stamp it.
         public async Task MoraleTestThen(IUnit bearer, IUnit unit, Effect onFailure)
         {
             // The test needs the concrete unit (MoraleUtilities mutates Shaken/Routed state on it); every

@@ -247,6 +247,25 @@ namespace FDG.Tests
             Assert.That(Moved(defender), Is.False);
         }
 
+        [Test]
+        public async Task TheChargedUnitsOwnHitAndRun_InTheEnemysActivation_Stamps()
+        {
+            // #479 D15 (flag): the charged unit's own post-combat move, made in the CHARGER's activation, stamps it too -
+            // Chris listed Hit & Run / Harassing / Guerrilla by name; "during their activation" would have excluded it.
+            // Both survive (Tough(6) charger), so PostMeleeStage offers the defender its Hit & Run Fighter move.
+            var (ctx, requester, charger, defender) = BuildMelee(chargerTough: 6);
+            defender.GetValue().AttachRuleDefinition(new ResolvedRule(CoreRuleCatalog.HitAndRunFighter.Name,
+                CoreRuleCatalog.HitAndRunFighter));
+            List<Position> before = MovedThisRoundStamp.Snapshot(defender.GetValue());
+
+            await RunMelee(ctx, charger);
+
+            Assert.That(requester.TriggeredMoves, Is.EqualTo(1), "the defender was offered its own move");
+            Assert.That(MovedThisRoundStamp.Snapshot(defender.GetValue()), Is.Not.EqualTo(before));
+            Assert.That(Moved(defender), Is.True, "its own Hit & Run move, even in the enemy's activation (D15)");
+            Assert.That(Moved(charger), Is.False, "the charger only disengaged (its charge move is not modelled here)");
+        }
+
         // --- consequence: Artillery and Entrenched read the same token ------------------------------------------
 
         // "as long as they haven't moved during this round" - a free move now costs them the unmoved -1 (owner ruling,
@@ -428,10 +447,13 @@ namespace FDG.Tests
             }
         }
 
-        // First defender, first weapon, always strike back, every consolidation / disengage 1" back in z.
+        // First defender, first weapon, always strike back, every consolidation / disengage 1" back in z, every own
+        // triggered move (a post-melee Hit & Run) 1" further along x.
         private sealed class MeleeRequester : IPlayerRequestByID
         {
             public int Consolidations { get; private set; }
+
+            public int TriggeredMoves { get; private set; }
 
             public Task<TReply> RequestDecision<TRequest, TReply>(TRequest request)
                 where TRequest : IStageTaskRequest<TReply>
@@ -444,6 +466,16 @@ namespace FDG.Tests
                         return Reply<TReply>(weaponPick.ValidOptions[0]);
                     case YesNoRequest:
                         return Reply<TReply>(true);
+                    case DefineMovementPathRequest move:
+                        TriggeredMoves++;
+                        return Reply<TReply>(new Selected<List<ModelMoveEntry>>(move.UnitDataBinding.GetValue()
+                            .ModelBindings.Where(mb => mb.GetValue().GetIsAlive())
+                            .Select(mb =>
+                            {
+                                Position p = mb.GetValue().Position;
+                                return new ModelMoveEntry(mb, new List<Position> { new Position(p.x + 1f, p.z) });
+                            })
+                            .ToList()));
                     case ConsolidationMoveRequest consolidation:
                         Consolidations++;
                         return Reply<TReply>(consolidation.UnitDataBinding.GetValue().ModelBindings

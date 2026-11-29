@@ -66,6 +66,8 @@ namespace FDG.Tests
 
         [TestCase(7f)]
         [TestCase(2f)]
+        // #479 follow-up: a charge from base contact (a 0" activation-start gap) is still a charge.
+        [TestCase(0f)]
         public async Task Changebound_Charged_MinusOneToHit_AtAnyChargeDistance(float origin)
         {
             DataBinding<UnitData> daemons = await Prepared(EState.Unmoved, models: 3, NotMoved361Definitions.MinusHit());
@@ -231,6 +233,88 @@ namespace FDG.Tests
 
             Assert.That(await WoundsFromOneFailedSave(knights, 0.5f, melee: true, charging: true, origin: 3f),
                 Is.EqualTo(5f / 6f).Within(0.0001f));
+        }
+
+        // --- #479 follow-up: "shooting/charging" is a fact of the attack, not "launched from over 0 inches" ----------
+        // The 3.6.1 data used to spell it attackedFromOver {0, 0}: a charge whose activation-start gap was 0" (the charger
+        // already in base contact; also a defender missing from the snapshot) then read as no charge at all. These drive
+        // the REAL charge path - UnitActionContext's snapshot -> CombatActionContext -> the stage - from base contact.
+
+        [TestCase(EState.Unmoved, 5)]
+        [TestCase(EState.Advanced, 4)]
+        public async Task Changebound_ChargedFromBaseContact_ThroughTheRealChargePath(EState state, int expected)
+        {
+            DataBinding<UnitData> daemons = await Prepared(state, models: 3, NotMoved361Definitions.MinusHit());
+            ICombatMetadata swing = ChargeFromBaseContact(daemons);
+
+            var stage = new DetermineHitRollStage<ICombatMetadata>(_ctx, new NoOpLayer<ICombatMetadata>());
+            stage.NextStage.Bind("done");
+            await stage.Enter(swing);
+            Assert.That(swing.QueryForResult(out DetermineHitRollResults result), Is.True);
+
+            Assert.That(result.HitRollNeeded, Is.EqualTo(expected),
+                "\"enemy units shooting/charging them get -1\": a charge from 0\" is a charge (unmoved only)");
+        }
+
+        [TestCase(EState.Unmoved)]
+        [TestCase(EState.Advanced)]
+        public async Task EnhancedChangebound_ChargedFromBaseContact_MinusOneOnce(EState state)
+        {
+            DataBinding<UnitData> daemons = await Prepared(state, models: 3, NotMoved361Definitions.MinusHit(),
+                NotMoved361Definitions.EnhancedMinusHit());
+            ICombatMetadata swing = ChargeFromBaseContact(daemons);
+
+            var stage = new DetermineHitRollStage<ICombatMetadata>(_ctx, new NoOpLayer<ICombatMetadata>());
+            stage.NextStage.Bind("done");
+            await stage.Enter(swing);
+            Assert.That(swing.QueryForResult(out DetermineHitRollResults result), Is.True);
+
+            Assert.That(result.HitRollNeeded, Is.EqualTo(5), "the base arm unmoved, the Enhanced arm moved - never both");
+        }
+
+        [TestCase(EState.Unmoved)]
+        [TestCase(EState.Advanced)]
+        public async Task KnightbornWithEnhanced_ChargedFromBaseContact_IgnoresOnSixPlus_MovedOrNot(EState state)
+        {
+            // The case the {0, 0} spelling broke: moved (so the base's 6+ is off) and charged from 0" - the Enhanced arm
+            // ("always ignore shooting/charging wounds on 6+") used to read the charge as neither shot nor charge.
+            DataBinding<UnitData> knights = await Prepared(state, models: 1, NotMoved361Definitions.Ward(),
+                NotMoved361Definitions.EnhancedWard());
+            ICombatMetadata swing = ChargeFromBaseContact(knights);
+            swing.AddResult(new RollToSaveResults(new List<SuccessfulSaveInfo>(), new List<FailedSaveInfo>
+            {
+                new FailedSaveInfo(TestDice.Faces(2), new PendingSaveRolls(TestDice.Faces(2), 4)),
+            }));
+
+            var stage = new AssignWoundsStage<ICombatMetadata>(_ctx, new NoOpLayer<ICombatMetadata>());
+            stage.NextStage.Bind("done");
+            await stage.Enter(swing);
+            Assert.That(swing.QueryForResult(out AssignWoundsResults result), Is.True);
+
+            Assert.That(result.TotalWoundsToAssign, Is.EqualTo(5f / 6f).Within(0.0001f),
+                "one of the two arms ignores the wound on a 6+, exactly once");
+        }
+
+        // A one-model charger standing in base contact with the defender when its activation begins (the snapshot reads
+        // 0"), charging it through the real CombatActionContext. Returns the charger's swing.
+        private ICombatMetadata ChargeFromBaseContact(DataBinding<UnitData> defender)
+        {
+            DataBinding<UnitData> charger = MakeUnit(_attackerPlayer, "Charger", 1, z: 0f);
+            _store.Create(new ArmyData(_attackerPlayer, new List<DataBinding<UnitData>> { charger }));
+            Place(defender, 0f);
+
+            var unitContext = new UnitActionContext(_ctx, charger);
+            unitContext.Reset(charger);
+            var combat = new CombatActionContext(_ctx, charger, isMelee: true, attackerMoved: true, isCharging: true,
+                activationContext: unitContext);
+            combat.SetDefender(defender);
+            combat.SetAttackWeapon(charger.GetValue().GetMeleeWeapons().Single(), out _);
+            ICombatMetadata swing = combat.ConsumeAttackIntoContext(_ctx);
+
+            Assert.That(swing.IsCharging, Is.True, "precondition: the charger's swing");
+            Assert.That(swing.ChargeOriginDistanceInches, Is.EqualTo(0f).Within(0.001f),
+                "precondition: a 0\" activation-start gap");
+            return swing;
         }
 
         // --- Hive Bond (and Hold the Line / Valiant): +1 to every Morale Test while unmoved -------------------------

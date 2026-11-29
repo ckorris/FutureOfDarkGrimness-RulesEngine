@@ -49,7 +49,9 @@ namespace FDG.Stages
                 new SaveRollCompleteContext(attacker, defender, CombineSaveRolls(rollToSaveResults),
                     metaData.IsMelee, metaData.IsSpell, distance, metaData.ChargeOriginDistanceInches,
                     // #376 (Grounded Protection): terrain-proximity save-side rules read the live layout.
-                    GameContext.TableState.Terrain.Objects.ToList()),
+                    GameContext.TableState.Terrain.Objects.ToList(),
+                    // #479 follow-up: the charger's swing, for "shooting/charging" (isShootingOrCharging).
+                    IsCharging: metaData.IsCharging),
                 RuleParticipant.Actor(attacker, metaData.WeaponType),
                 // #183: the defender's living models surface a joined hero's relocated wound-ignore rules
                 // (Regeneration/Resistance/Protected), gated by MostModelsHaveThisRule - so a sole-surviving

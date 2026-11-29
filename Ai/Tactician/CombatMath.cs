@@ -602,7 +602,7 @@ namespace FDG.Ai.Tactician
             float wounds = ResolveSaves(evaluator, atk, def, weapon, groups, apReduction,
                 saveNet, coverBonus, context.IsMelee, notes, bonusAttacks, defenderModels, carrier,
                 context.DistanceInches, chargeOrigin, tally: tally, ignoresPositiveDefense: ignoresPositiveDefense,
-                assumed: assumed);
+                assumed: assumed, isCharging: context.IsMelee && context.IsCharging);
             global::FDG.Ai.Tactician.Search.SearchTiming.Stop(global::FDG.Ai.Tactician.Search.SearchTiming.Stage.VolleySave, __saveProbe);
 
             // --- ResolveBonusMeleeAttacksStage mirror (#376 Bloodthirsty): the follow-up batch earned
@@ -625,7 +625,8 @@ namespace FDG.Ai.Tactician
                         bonusGroups, apReduction,
                         saveNet, coverBonus, context.IsMelee, notes, defenderModels: defenderModels,
                         carrier: carrier, distanceInches: context.DistanceInches, chargeOriginInches: chargeOrigin,
-                        tally: tally, ignoresPositiveDefense: ignoresPositiveDefense, assumed: assumed);
+                        tally: tally, ignoresPositiveDefense: ignoresPositiveDefense, assumed: assumed,
+                        isCharging: context.IsMelee && context.IsCharging);
                 }
             }
             return wounds;
@@ -639,7 +640,8 @@ namespace FDG.Ai.Tactician
             int coverBonus, bool isMelee, List<string> notes, BonusAttackSink? bonusAttackSink = null,
             IReadOnlyList<IModel>? defenderModels = null, Weapon? carrier = null,
             float distanceInches = 0f, float chargeOriginInches = 0f, bool isSpell = false, Tally? tally = null,
-            bool ignoresPositiveDefense = false, float preFailedWounds = 0f, AssumedTokens? assumed = null)
+            bool ignoresPositiveDefense = false, float preFailedWounds = 0f, AssumedTokens? assumed = null,
+            bool isCharging = false)
         {
             int baseDefense = HeroStatRules.GetSaveDefense(def);
             int ap = Math.Max(0, weapon.ArmorPenetration - apReduction);
@@ -682,7 +684,7 @@ namespace FDG.Ai.Tactician
             // AssignWoundsStage, so Infected / Violent / Warbound's extra wound and Knightborn / Warding's 6+ ignore
             // price on the right side of 9"/6"; a spell's wounds carry IsSpell.
             var saveContext = new SaveRollCompleteContext(atk, def, new DiceResults(combinedSaveFaces), isMelee,
-                isSpell, distanceInches, chargeOriginInches);
+                isSpell, distanceInches, chargeOriginInches, IsCharging: isCharging);
             RuleParticipant saveActor = RuleParticipant.Actor(atk, weapon);
             RuleParticipant saveSubject = RuleParticipant.Subject(def,
                 models: defenderModels ?? HeroStatRules.LivingModels(def));

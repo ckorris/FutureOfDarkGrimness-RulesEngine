@@ -767,6 +767,12 @@ public static class RuleFireLint
                 }
                 yield return new SaveRollCompleteContext(attacker, defender, OneOfEachFace(),
                     IsMelee: false, IsSpell: true);
+                // #479 follow-up: the charger's swing (isShootingOrCharging's melee arm), from base contact and from far.
+                foreach (float chargeOrigin in new[] { 0f, FarInches })
+                {
+                    yield return new SaveRollCompleteContext(attacker, defender, OneOfEachFace(), IsMelee: true,
+                        DistanceInches: NearInches, ChargeOriginDistanceInches: chargeOrigin, IsCharging: true);
+                }
                 // #376 (Grounded Protection): one terrain-populated variant for the terrain-proximity
                 // save-side rules (not distance-gated).
                 yield return new SaveRollCompleteContext(attacker, defender, OneOfEachFace(),

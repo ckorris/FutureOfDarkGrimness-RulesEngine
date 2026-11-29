@@ -52,7 +52,7 @@ namespace FDG.Rules.Dispatch.Contexts
         int HitRollNeeded = 0)
         : IHookContext, IHasUnmodifiedHitRolls, IHasDistance, IHasCombatKind, IHasCharging, IHasTarget,
             IHasIsSpell, IHasAttackOriginDistance, IHasUnpredictableBranch, IHasTerrain, IHasShootChargeDistance,
-            IHasAttackerMoved, IHasHitRollNeeded
+            IHasAttackerMoved, IHasHitRollNeeded, IHasShootChargeTarget
     {
         public EHookID Hook => EHookID.Shooting_OnHitRollComplete;
 
@@ -65,6 +65,9 @@ namespace FDG.Rules.Dispatch.Contexts
         public float? ShootingDistanceInches => IsMelee || IsSpell ? null : DistanceInches;
 
         public float? ChargeDistanceInches => IsMelee && IsCharging ? ChargeOriginDistanceInches : null;
+
+        // #479 follow-up: a shot (not spell damage), or the charger's swing.
+        public bool IsShootingOrCharging => IsMelee ? IsCharging : !IsSpell;
 
         public IReadOnlyList<ITerrain> Terrain => TerrainPieces ?? Array.Empty<ITerrain>();
 

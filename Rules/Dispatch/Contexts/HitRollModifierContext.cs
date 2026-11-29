@@ -25,7 +25,8 @@ namespace FDG.Rules.Dispatch.Contexts
         EUnpredictableBranch UnpredictableBranch = EUnpredictableBranch.None,
         IReadOnlyList<ITerrain>? TerrainPieces = null)
         : IHookContext, IHasDistance, IHasAttackerMoved, IHasCombatKind, IHasCharging, IHasTarget,
-            IHasAttackOriginDistance, IHasUnpredictableBranch, IHasTerrain, IHasShootChargeDistance
+            IHasAttackOriginDistance, IHasUnpredictableBranch, IHasTerrain, IHasShootChargeDistance,
+            IHasShootChargeTarget
     {
         public EHookID Hook => EHookID.Shooting_OnHitRollModifier;
 
@@ -35,6 +36,9 @@ namespace FDG.Rules.Dispatch.Contexts
         public float? ShootingDistanceInches => IsMelee ? null : DistanceInches;
 
         public float? ChargeDistanceInches => IsMelee && IsCharging ? ChargeOriginDistanceInches : null;
+
+        // #479 follow-up: a shot, or the charger's swing (spells never fire this hook).
+        public bool IsShootingOrCharging => !IsMelee || IsCharging;
 
         public IReadOnlyList<ITerrain> Terrain => TerrainPieces ?? Array.Empty<ITerrain>();
     }

@@ -70,6 +70,8 @@ namespace FDG.Rules.Definitions;
 // "when shot/charged from over 9"/6" away"). The thresholds are data, one per attack kind.
 [JsonDerivedType(typeof(AttackingFromOver), "attackingFromOver")]
 [JsonDerivedType(typeof(AttackedFromOver), "attackedFromOver")]
+// #479 follow-up: "shooting/charging" as a fact of the attack, not as "launched from over 0 inches".
+[JsonDerivedType(typeof(IsShootingOrCharging), "isShootingOrCharging")]
 // #435: OPR 3.6 AoF Banner's "+1 to Morale Test rolls triggered by shooting/melee".
 [JsonDerivedType(typeof(MoraleTestFromShootingOrMelee), "moraleTestFromShootingOrMelee")]
 public abstract record Condition
@@ -473,6 +475,25 @@ public abstract record Condition
     {
         protected override bool EvaluateCore(IHasShootChargeDistance context) =>
             ShotOrChargedFromOver(context, ShootInches, ChargeInches);
+    }
+
+    /// <summary>
+    /// #479 follow-up (seat-agnostic): true when the attack in flight is a shot or the charger's swing - OPR's
+    /// "shooting/charging" qualifier, read as a FACT of the attack (<see cref="IHasShootChargeTarget.IsShootingOrCharging"/>):
+    /// a non-melee attack that is not spell damage, or a melee swing with <c>IsCharging</c>. False for a strike-back and
+    /// for spell damage. JSON <c>{"kind": "isShootingOrCharging"}</c>.
+    /// <para>
+    /// It replaced <c>attackedFromOver {0, 0}</c> in the 3.6.1 data (Changebound / Machine-Fog / Screened / Empyrean
+    /// Spirit and their Enhanced complements, Enhanced Knightborn / Warding / Angelic Blessing). That spelling meant
+    /// "launched from more than 0 inches", so a charge whose activation-start gap was 0" (a charger already in base
+    /// contact, or a defender missing from the snapshot) read as no charge at all: the base -1 was missing, and a moved
+    /// Knightborn unit with Enhanced Knightborn got neither arm against it. The legacy kind keeps its meaning for the
+    /// 3.6.0 copies that embed it.
+    /// </para>
+    /// </summary>
+    public sealed record IsShootingOrCharging : CapabilityCondition<IHasShootChargeTarget>
+    {
+        protected override bool EvaluateCore(IHasShootChargeTarget context) => context.IsShootingOrCharging;
     }
 
     /// <summary>

@@ -18,9 +18,10 @@ namespace FDG.Tests
     {
         public static Condition Moved => new Condition.TokenPresent(TokenType.MovedThisRound);
         public static Condition NotMoved => new Condition.Not(Moved);
-        /// <summary>"Shot or charged at all" (#433's reading of "shooting/charging", kept): a shooting distance over 0 or
-        /// a charge distance over 0 - false for a strike-back and for spell damage.</summary>
-        public static Condition ShotOrCharged => new Condition.AttackedFromOver(ShootInches: 0f, ChargeInches: 0f);
+        /// <summary>"Shooting/charging" (#433's reading kept): the attack is a shot or the charger's swing - false for a
+        /// strike-back and for spell damage. #479 follow-up: a fact of the attack (<c>isShootingOrCharging</c>), no longer
+        /// <c>attackedFromOver {0, 0}</c>, which missed a charge from base contact (a 0" activation-start gap).</summary>
+        public static Condition ShotOrCharged => new Condition.IsShootingOrCharging();
         private static Condition MostModels => new Condition.MostModelsHaveThisRule();
         private static Condition Has(string x) => new Condition.UnitHasRule(x);
         private static Condition And(Condition l, Condition r) => new Condition.And(l, r);

@@ -29,12 +29,16 @@ namespace FDG.Rules.Dispatch.Contexts
     /// <param name="TerrainPieces">Table terrain for terrain-proximity conditions (#376 Grounded
     /// Protection). Null/empty on paths that cannot supply it (AI volley valuation); see
     /// <see cref="IHasTerrain"/>.</param>
+    /// <param name="IsCharging">#479 follow-up: the CHARGER's melee swing (<c>ICombatMetadata.IsCharging</c>), as on the
+    /// hit contexts. Read only through <see cref="IsShootingOrCharging"/>: <see cref="ChargeDistanceInches"/> keeps its
+    /// 3.6.0 reading (a recorded origin is the charge) so the legacy <c>attackedFromOver {9, 6}</c> copies evaluate as
+    /// they always did.</param>
     public sealed record SaveRollCompleteContext(
         IUnit Attacker, IUnit Defender, IDiceResults UnmodifiedSaveRolls, bool IsMelee = false,
         bool IsSpell = false, float DistanceInches = 0f, float ChargeOriginDistanceInches = 0f,
-        IReadOnlyList<ITerrain>? TerrainPieces = null)
+        IReadOnlyList<ITerrain>? TerrainPieces = null, bool IsCharging = false)
         : IHookContext, IHasTarget, IHasUnmodifiedSaveRolls, IHasCombatKind, IHasIsSpell, IHasDistance,
-            IHasAttackOriginDistance, IHasTerrain, IHasShootChargeDistance
+            IHasAttackOriginDistance, IHasTerrain, IHasShootChargeDistance, IHasShootChargeTarget
     {
         public EHookID Hook => EHookID.Shooting_OnSaveRollComplete;
 
@@ -59,6 +63,10 @@ namespace FDG.Rules.Dispatch.Contexts
                 return IsMelee && ChargeOriginDistanceInches > 0f ? ChargeOriginDistanceInches : null;
             }
         }
+
+        // #479 follow-up: a shot (not spell damage), or the charger's swing - a charge from base contact included, which
+        // the "origin > 0" reading above cannot see.
+        public bool IsShootingOrCharging => IsMelee ? IsCharging : !IsSpell;
 
         public IReadOnlyList<ITerrain> Terrain => TerrainPieces ?? Array.Empty<ITerrain>();
     }

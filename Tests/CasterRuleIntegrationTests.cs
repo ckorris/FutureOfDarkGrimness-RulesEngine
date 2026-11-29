@@ -630,6 +630,12 @@ namespace FDG.Tests
                 "the caster directs the on-fail move, not the displaced enemy");
             Position moved = enemy.GetValue().ModelBindings[0].GetValue().PositionBinding.GetValue();
             Assert.That(moved.x, Is.EqualTo(15f).Within(0.001f), "the enemy was displaced +3\" on a failed test");
+            // #479 follow-up: the spell path resolves the on-fail move with the CASTER as bearer, so it is not the
+            // victim's own move - OPR 3.6.1's "haven't activated and moved" bonuses survive a Deep Hypnosis.
+            Assert.That(enemy.GetValue().Tokens.HasToken(TokenType.MovedThisRound), Is.False,
+                "a spell-forced move does not stamp the victim");
+            Assert.That(caster.GetValue().Tokens.HasToken(TokenType.MovedThisRound), Is.False,
+                "nor the caster, which did not move");
         }
 
         // #034 conditional/triggered — Terrifying Fury shape: morale test; on a FAIL the target becomes

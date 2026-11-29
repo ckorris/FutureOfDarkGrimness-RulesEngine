@@ -84,7 +84,7 @@ namespace FDG.Stages
             foreach (PlacedObjectEntry<ModelData> placement in selected.Value)
             {
                 ModelData model = placement.Binding.GetValue();
-                if (Position.GetDistance2D(model.Position, placement.Position) > 0.001f) anyMoved = true;
+                if (MovedThisRoundStamp.ModelMoved(model.Position, placement.Position)) anyMoved = true; // #479: the shared test
 
                 model.SetPosition(placement.Position);
                 if (placement.Facing.HasValue) model.SetFacing(placement.Facing.Value);

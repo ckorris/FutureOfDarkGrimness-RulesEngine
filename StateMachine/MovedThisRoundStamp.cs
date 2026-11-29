@@ -28,6 +28,28 @@ namespace FDG.Stages
         /// </summary>
         public const float MinDistanceInches = 0.0001f;
 
+        /// <summary>
+        /// #479 follow-up: THE definition of "this model moved" - more than <see cref="MinDistanceInches"/> on the table
+        /// plane. Every seam that asks whether a unit actually moved (this stamp, <c>PostCombatMoveGate</c>'s budget,
+        /// <see cref="RepositionPlacement"/>'s and <c>TeleportStage</c>'s "held its position" reports) reads this one test,
+        /// so a move can never stamp the token while the same seam reports it as declined, or the reverse. (They used to
+        /// disagree: 0.0001" here, 0.001" per axis in the post-combat gate, 0.001" in the two placement reports.)
+        /// </summary>
+        public static bool ModelMoved(Position before, Position after) =>
+            Position.GetDistance2D(after, before) > MinDistanceInches;
+
+        /// <summary>Whether any of <paramref name="unit"/>'s models now stands elsewhere than <paramref name="before"/>
+        /// recorded (<see cref="ModelMoved"/>, model order).</summary>
+        public static bool AnyModelMoved(IUnit unit, IReadOnlyList<Position> before)
+        {
+            List<IModel> models = unit.Models;
+            for (int i = 0; i < models.Count && i < before.Count; i++)
+            {
+                if (ModelMoved(before[i], models[i].Position)) return true;
+            }
+            return false;
+        }
+
         /// <summary>Where each of <paramref name="unit"/>'s models stands now, in model order.</summary>
         public static List<Position> Snapshot(IUnit unit) => unit.Models.Select(model => model.Position).ToList();
 
@@ -38,16 +60,9 @@ namespace FDG.Stages
         /// </summary>
         public static bool StampIfMoved(IUnit unit, IReadOnlyList<Position> before)
         {
-            List<IModel> models = unit.Models;
-            for (int i = 0; i < models.Count && i < before.Count; i++)
-            {
-                if (Position.GetDistance2D(models[i].Position, before[i]) > MinDistanceInches)
-                {
-                    Stamp(unit);
-                    return true;
-                }
-            }
-            return false;
+            if (!AnyModelMoved(unit, before)) return false;
+            Stamp(unit);
+            return true;
         }
 
         /// <summary>Stamps <paramref name="unit"/> (idempotent - a second move this round finds the token there).</summary>

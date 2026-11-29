@@ -24,8 +24,6 @@ namespace FDG.Stages
     /// </summary>
     internal static class PostCombatMoveGate
     {
-        private const float MovedEpsilonInches = 0.001f;
-
         // Returns whether the unit ACTUALLY repositioned - the same fact the marker below records. #381:
         // the callers hand this to RetreatingStrikePostCombatStage (via ICombatActionContext.
         // PostCombatMover) so the move-end strike hook fires only after a real post-combat move.
@@ -104,21 +102,9 @@ namespace FDG.Stages
             return unit.Models.Select(model => model.Position).ToList();
         }
 
-        // True if any model's horizontal position changed beyond the float-noise epsilon — i.e. the
-        // player took the optional move rather than declining it.
-        private static bool Moved(IUnit unit, List<Position> before)
-        {
-            List<IModel> models = unit.Models;
-            for (int i = 0; i < models.Count && i < before.Count; i++)
-            {
-                Position now = models[i].Position;
-                if (Math.Abs(now.x - before[i].x) > MovedEpsilonInches
-                    || Math.Abs(now.z - before[i].z) > MovedEpsilonInches)
-                {
-                    return true;
-                }
-            }
-            return false;
-        }
+        // True if any model's horizontal position changed - i.e. the player took the optional move rather than declining
+        // it. #479 follow-up: the shared definition (MovedThisRoundStamp.ModelMoved), so the budget is spent exactly
+        // when the move stamps MovedThisRound.
+        private static bool Moved(IUnit unit, List<Position> before) => MovedThisRoundStamp.AnyModelMoved(unit, before);
     }
 }

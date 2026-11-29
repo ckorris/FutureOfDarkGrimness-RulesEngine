@@ -77,6 +77,12 @@ namespace FDG.Ai.Tactician
         // above any single model's gun. A fifth of this when another allied unit also stands there.
         public static float WoundObjectiveHold = 15f;
 
+        // EXPOSED 2026-11-12 (#474, early-round objective pull): the intercept of the round scaling the
+        // objective terms share - urgency = Base + (1 - Base) * round/totalRounds before the final round,
+        // 1.3 in it. 0.55 is the #191 A5-4 value (0.66 in round 1 of 4); a constant until now, so the
+        // tuner could not ask whether early rounds undervalue the markers.
+        public static float ObjectiveUrgencyBase = 0.55f;
+
         // --- Action + movement choice (A4-2) --------------------------------------------------------
         // score = MoveDamage * (value-weighted damage from the endpoint; melee margin for charges)
         //       - MoveRetaliation * (best value-weighted damage an enemy can put on the endpoint)
@@ -113,6 +119,11 @@ namespace FDG.Ai.Tactician
         // against the arriver): its approach is an opportunity, and the staged charge must not
         // be penalized for standing its ground.
         public static float MoveProjectedThreat = 0.15f;
+
+        // ADDED 2026-11-12 (#474 slice 2b, Chris): the mirror of MoveProjectedThreat - OUR best volley next
+        // round from the candidate endpoint against where each enemy is projected to stand. Pays a move for
+        // the firing position it reaches when it shoots nothing this activation. Same forecast weight.
+        public static float MoveFiringPosition = 0.15f;
 
         // #365 Tier 1, the wall-hugging reflex. REPLACED 2026-08-06 the #363 facet-3 scalar
         // (BlockedThreatShare), which discounted incoming fire when a wall cut the lane. That was
@@ -223,6 +234,19 @@ namespace FDG.Ai.Tactician
         // all), so "is the shuffle worth it?" resolves in the argmax, not here.
         public static float MoveLaneBlock = 0.2f;
 
+        // #466: what the "activates in Dangerous terrain" test costs, per value fraction of the wounds it is
+        // expected to take. Was MoveRetaliation (0.45), a weight discounted on purpose because enemy fire
+        // on an endpoint is a maybe (see above); the test is a certainty, so it is priced at par with
+        // damage dealt. At 0.45 a 6in step toward an objective outbid a sixth of the unit, and a unit in
+        // the mire rushed deeper into it instead of taking the exit.
+        public static float MoveDangerousTerrain = 1f;
+
+        // #466: how much MORE than the one certain test a unit pays for ending wholly inside Dangerous
+        // terrain, scaled by the share of its models still in it (TacticianPlanner.DangerousEndCost). At 1 a
+        // unit left entirely in the piece is priced at two tests - this one and the one it will owe again
+        // because it cannot get out in a single move either - and a unit with one base in at just over one.
+        public static float MoveDangerousDepth = 1f;
+
         // A5-8 (Chris): a landed charge also DEGRADES the target's next volley - it still shoots
         // on its own activation, but with fewer models and chargers obscuring lanes - so a charge
         // earns this bonus per expected wound of the target's ranged output (reference Q4/D4).
@@ -231,6 +255,57 @@ namespace FDG.Ai.Tactician
         // which is exactly the tarpit role; the charger's own forgone shooting needs no term
         // because the argmax already weighs the charge against its own Hold/shoot candidates.
         public static float ChargeTarpitPerWound = 0.04f;
+
+        // ADDED 2026-11-12 (#474 phase 3a - mechanisms before weights, Chris): a charge was worth the wounds
+        // exchanged and nothing else. The melee's RESULT was never priced: the side that took more wounds
+        // (3.6: wounds taken this activation, the enemy's Fear counted) tests Morale, and a failure Routs a unit
+        // at half strength or less - the whole remainder is removed - or leaves it Shaken. CombatMath has
+        // carried the comparison since #419 (MeleeEstimate.ExpectedWoundsMargin) and TacticalAnalysis the pass
+        // chance since #442; nothing read them for a decision.
+        // MeleeResult scales the term (0 = the pre-3a scorer). The term is
+        //   P(we win) x P(enemy fails) x enemy's remaining value x (P(half strength) + P(not) x ShakenValue)
+        // minus the mirror for losing, in the same value-fraction units as the wound exchange.
+        // SHIPPED OFF (0). Measured at 1.0 on the scorer-only instrument (live Tactician vs the frozen one, 64
+        // pairings x 20, same seeds): 51.2% against 52.1% with it off - no gain, inside the noise (SE 1.2). It
+        // changes the top candidate in 20 of 899 sampled unit-positions. Rules-correct, not shown to help; it
+        // stays a knob for the weight pass and is not a default until a bench says so.
+        public static float MeleeResult = 0f;
+        // What Shaken costs a unit, as a share of its remaining value: its next activation is spent
+        // recovering and it holds no marker meanwhile, but it is still on the table. A first estimate
+        // (one activation of the three or so a unit has left mid-game), not a measured one.
+        public static float ShakenValue = 0.35f;
+
+        // ADDED 2026-11-13 (#474 phase 3c): the shooting Morale Test in a VOLLEY's value. A unit left at half
+        // strength or less by shooting tests, and a failure Shakes it. Target choice has priced that since A4-3
+        // (MoraleBreakBonus); the move / action scorer never did, so "which volley, from where" was decided on
+        // wounds alone. The term is P(at half after the volley) x P(fails) x remainder x ShakenValue, added to
+        // the volley. 0 = the scorer without it.
+        public static float ShootingMorale = 0f;
+
+        // ADDED 2026-11-13 (#474 phase 3b): 3a's mirror - the result of an ENEMY charge on us. Where an enemy
+        // can charge the endpoint, the retaliation and projected-threat terms charged its expected wounds and
+        // nothing for what follows when we lose the melee: our Morale Test, and the Rout that removes a unit at
+        // half strength. The term is P(they win) x P(we fail) x our remainder x (P(half) + P(not) x ShakenValue),
+        // inside the same 0.5 "if they do charge" discount as the wounds. 0 = the scorer without it.
+        public static float ChargedResult = 0f;
+
+        // ADDED 2026-11-12 (#474 phase 3d). A SWITCH, not a weight (a float only so --weights can flip it):
+        // above 0 the Tactician's evaluator carries a rule resolver and so reads rules a unit holds through a
+        // RuleGrant token - an aura's Regeneration, a spell's buff or debuff - in every estimate. 0 is the bare
+        // evaluator it had since #191 (the negative control). Read when a planner or a search is built, not
+        // per decision.
+        public static float ReadGrantedRules = 1f;
+
+        // ADDED 2026-11-13 (#474 phase 3e). A SWITCH like the one above. Above 0 the Tactician AIMS a free move
+        // that comes after its attack (Harassing: up to 3" after shooting or melee, in either role): the best
+        // standing position within the move's reach by the scorer's positional terms, or no move when nothing
+        // beats where it stands. 0 hands the move to the solo-rules fallback, which mostly declined it - a
+        // Dark Elf army was offered ~22 of these a game and used almost none.
+        // SHIPPED OFF (0). Measured on (Dark Elves piloted vs the frozen Tactician, 8 opponents x 60 games, same
+        // seeds): 57.7% against 57.1% off; per-seed difference +0.6, SE 2.2 over 30 seeds - nothing visible. The
+        // bot now USES the move (28 of 29 offers in two games) but where the positional score sends it is not
+        // shown to be better than standing still. Not a default until a bench says so.
+        public static float PostAttackMove = 0f;
 
         // A5-8 (Chris): Ambush arrivals aim BEHIND a vulnerable enemy unit, not at a marker -
         // "in real games they'll always pop up right behind a unit that they'll do lots of

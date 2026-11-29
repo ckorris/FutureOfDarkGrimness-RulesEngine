@@ -319,6 +319,69 @@ namespace FDG.Tests
             }
         }
 
+        // #474: with a ranker the within-family order is the caller's value, not generation order. Five
+        // markers, the near one created LAST: at a budget that leaves each family one slot, generation order
+        // kept the run at the first marker on the table (25"+ away) and dropped the run at the near one.
+        [Test]
+        public void Pruning_WithRanker_KeepsEachFamilysBestRanked_NotItsFirstGenerated()
+        {
+            MakeObjective(new Position(60f, 40f));
+            MakeObjective(new Position(60f, 8f));
+            MakeObjective(new Position(8f, 40f));
+            MakeObjective(new Position(8f, 8f));
+            var near = new Position(36f, 24f);
+            MakeObjective(near);
+            var unit = MakeUnit(_us, 4, Rifle(), atX: 20f, atZ: 24f); // 16" from the near marker: out of one move
+            MakeUnit(_them, 5, Blade(), atX: 50f, atZ: 24f);
+
+            Func<MacroAction, float> closesOnNear = a => -Distance(a.ProjectedCentroid, near);
+            List<MacroAction> all = MacroActionGenerator.Enumerate(_evaluator, _tableState, unit,
+                candidateBudget: 1000);
+            List<MacroAction> kept = MacroActionGenerator.Enumerate(_evaluator, _tableState, unit,
+                candidateBudget: 6, rank: closesOnNear);
+
+            Assert.That(all.Count, Is.GreaterThan(kept.Count), "the scene must actually be pruned");
+            foreach (IGrouping<EMacroIntent, MacroAction> family in all.GroupBy(a => a.Intent))
+            {
+                float best = family.Max(closesOnNear);
+                Assert.That(kept.Where(a => a.Intent == family.Key).Select(closesOnNear).DefaultIfEmpty(float.MinValue).Max(),
+                    Is.EqualTo(best).Within(0.01f),
+                    $"family {family.Key}: its best-ranked candidate must survive the budget");
+            }
+            MacroAction run = kept.First(a => a.Intent == EMacroIntent.RushObjective);
+            Assert.That(Distance(run.TargetObjective!.Position, near), Is.LessThan(0.01f),
+                "the surviving objective run is the one at the marker the ranker values");
+        }
+
+        // #474: when the list has to be cut, twins go first. Four far markers in one direction clip to the
+        // same stub and two enemies standing together give the same approach - the engine would execute those
+        // identically, so each would have taken a budget slot (and, ranked by score, sat side by side on top).
+        [Test]
+        public void Pruning_FoldsCandidatesThatAreTheSamePlay()
+        {
+            MakeObjective(new Position(70f, 23f));
+            MakeObjective(new Position(70f, 24f));
+            MakeObjective(new Position(70f, 25f));
+            MakeObjective(new Position(71f, 24f));
+            var unit = MakeUnit(_us, 4, RifleAndBlade(), atX: 10f, atZ: 24f);
+            MakeUnit(_us, 5, Rifle(), atX: 6f, atZ: 12f);
+            MakeUnit(_them, 5, Blade(), atX: 60f, atZ: 24f);
+            MakeUnit(_them, 5, Blade(), atX: 60.5f, atZ: 24f);
+
+            static string Play(MacroAction a) => a.ActionType + "|" + string.Join(";", a.Move.Select(e =>
+                string.Join(",", e.Positions.Select(p => $"{p.x:F2}/{p.z:F2}"))));
+            List<MacroAction> all = MacroActionGenerator.Enumerate(_evaluator, _tableState, unit,
+                candidateBudget: 1000);
+            Assert.That(all.Select(Play).Distinct().Count(), Is.LessThan(all.Count),
+                "the scene must generate twins");
+            // One slot short of everything: unfolded, all but one candidate - twins included - would survive.
+            List<MacroAction> kept = MacroActionGenerator.Enumerate(_evaluator, _tableState, unit,
+                candidateBudget: all.Count - 1);
+
+            Assert.That(kept.Select(Play).Distinct().Count(), Is.EqualTo(kept.Count),
+                "no two kept candidates are the same play");
+        }
+
         // --- M14 Contest (#191 step 10 P4, 2026-09-06) --------------------------------------------
 
         [Test]

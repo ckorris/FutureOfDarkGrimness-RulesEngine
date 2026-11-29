@@ -271,12 +271,14 @@ public class TokenContainer : ITokenContainer
         {
             if (_tokens.Count == 0) return Array.Empty<Token>();
             if (tokenType == null) return new List<Token>(_tokens);
-            var matching = new List<Token>();
+            // #474 perf: most asks find nothing of the type (a roll-modifier peek on a unit carrying only
+            // its activation token) - no snapshot list for those.
+            List<Token>? matching = null;
             for (int i = 0; i < _tokens.Count; i++)
             {
-                if (_tokens[i].Type == tokenType) matching.Add(_tokens[i]);
+                if (_tokens[i].Type == tokenType) (matching ??= new List<Token>()).Add(_tokens[i]);
             }
-            return matching;
+            return matching ?? (IEnumerable<Token>)Array.Empty<Token>();
         }
     }
 

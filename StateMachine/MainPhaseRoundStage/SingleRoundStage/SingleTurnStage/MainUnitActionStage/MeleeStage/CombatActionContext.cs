@@ -77,6 +77,14 @@ namespace FDG.Stages
         public ParryBudget ParryBudget { get; }
 
         /// <summary>
+        /// #470: the spendable-marker decisions (Spotters, Tags) of THIS attack, so every weapon group against a
+        /// target folds the bonus the first group's prompt bought. Same lifetime as <see cref="ParryBudget"/>: a
+        /// strike-back is a new context, a Counter role swap resets it. Handed to every weapon attack's
+        /// <see cref="ICombatMetadata.MarkerSpends"/> by <see cref="ConsumeAttackIntoContext"/>.
+        /// </summary>
+        public MarkerSpendLedger MarkerSpends { get; }
+
+        /// <summary>
         /// #381/#391: the units the <c>PostCombatMoveGate</c> just repositioned (Harassing family) this
         /// action, in the order they moved - empty when no post-combat move actually happened. Appended
         /// by <c>PostMeleeStage</c> (either combatant, #391) / <c>PostShootStage</c>, drained one entry
@@ -294,6 +302,8 @@ namespace FDG.Stages
         public void RegisterDefenderStruckBack() => DefenderStruckBack = true;
 
         public ParryBudget ParryBudget { get; } = new ParryBudget();
+
+        public MarkerSpendLedger MarkerSpends { get; } = new MarkerSpendLedger();
 
         // #381/#391: see the interface doc. Plain mutable hand-off between the Post*Stages and
         // RetreatingStrikePostCombatStage; never survives past the action.
@@ -616,6 +626,9 @@ namespace FDG.Stages
             // #423 B1: the roles flipped, so the unit taking hits - and its Parry pool - is a different one.
             ParryBudget.Reset();
 
+            // #470: a different unit is attacking now; its marker claims are its own decision.
+            MarkerSpends.Reset();
+
             // The in-range sets swap with the roles: the former defenders are now the attackers (#017).
             (InRangeAttackingModels, InRangeDefendingModels) = (InRangeDefendingModels, InRangeAttackingModels);
 
@@ -651,7 +664,9 @@ namespace FDG.Stages
                 unpredictableBranch: ResolveUnpredictableBranch(),
                 burstShotIndex: burstIndex,
                 // #423 B1: every melee swing of this attack draws on the one Parry pool; shooting never reads it.
-                parryBudget: _isMelee ? ParryBudget : null);
+                parryBudget: _isMelee ? ParryBudget : null,
+                // #470: every weapon group of this attack shares one spendable-marker decision per target.
+                markerSpends: MarkerSpends);
         }
 
         // #197 (P15): roll the Unpredictable die once per attack action, then reuse it for every weapon of

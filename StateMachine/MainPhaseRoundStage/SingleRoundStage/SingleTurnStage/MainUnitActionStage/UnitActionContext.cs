@@ -33,6 +33,28 @@ namespace FDG.Stages
         public bool HasAttacked { get; }
 
         /// <summary>
+        /// #471: a Teleport actually repositioned the unit this activation. 3.6 gives Teleport only "when
+        /// using Advance/Charge ... or Rush actions", so a unit that teleported is not Holding even if it never
+        /// takes its Move: its attacks read as made after moving (<see cref="IsNotHolding"/>). The Move action
+        /// itself is NOT spent - <see cref="HasMoved"/> stays false until the unit moves.
+        /// </summary>
+        public bool HasTeleported { get; }
+
+        /// <summary>
+        /// #471: the Teleport went past the 3" Advance/Charge band, so this activation is a Rush whatever the
+        /// Move's own distance was or will be: no shooting (bar Quick Shot's shoot-after-Rush) and no charging.
+        /// </summary>
+        public bool RushCommitted { get; }
+
+        /// <summary>#471: the unit used (or is committed to) a moving action this activation - it took its
+        /// Move, or it teleported. What "after moving" / "uses Hold actions" conditions read.</summary>
+        public bool IsNotHolding { get; }
+
+        /// <summary>#471: records an accepted Teleport that moved at least one model.
+        /// <paramref name="pastAdvanceBand"/>: some model went past the 3" band - the Rush commitment.</summary>
+        public void RegisterTeleported(bool pastAdvanceBand);
+
+        /// <summary>
         /// The custom action (#010) the player chose in <see cref="ChooseActionStage"/>, handed to
         /// <see cref="CustomActionStage"/> to resolve. Null when no custom action is pending. Set by the
         /// chooser, cleared once the custom-action stage has resolved it (and at activation start).
@@ -125,6 +147,18 @@ namespace FDG.Stages
 
         public bool HasAttacked { get; private set; }
 
+        public bool HasTeleported { get; private set; }
+
+        public bool RushCommitted { get; private set; }
+
+        public bool IsNotHolding => HasMoved || HasTeleported;
+
+        public void RegisterTeleported(bool pastAdvanceBand)
+        {
+            HasTeleported = true;
+            if (pastAdvanceBand) RushCommitted = true;
+        }
+
         public bool StartedActivationShaken { get; private set; }
 
         public AbilityOffer? PendingCustomAction { get; private set; }
@@ -190,6 +224,8 @@ namespace FDG.Stages
             MoveDistance = 0f;
             MoveShootAllowance = 0f;
             HasAttacked = false;
+            HasTeleported = false;
+            RushCommitted = false;
             IrreversibleActionTaken = false;
             ActivationStartTokens = null;
             PendingCustomAction = null;

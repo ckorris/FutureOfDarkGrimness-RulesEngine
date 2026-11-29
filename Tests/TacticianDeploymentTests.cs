@@ -101,6 +101,48 @@ namespace FDG.Tests
 
         // --- fixtures ---
 
+        // #466: the Strategist deployed three units into its own Sunken mire (2026-11-04 game) and paid
+        // the #446 activation test for each. The objective lane's forward edge is the preferred spot;
+        // a Dangerous piece sitting on it must push the block aside, not swallow it.
+        [Test]
+        public async Task Deployment_SteersClearOfDangerousTerrain_OnThePreferredLane()
+        {
+            _store.Create(new ObjectiveData(new Position(30f, 24f), _store));
+            var mire = new TerrainData(ETerrainType.Difficult | ETerrainType.Dangerous,
+                new RectangularZone(left: 24f, right: 36f, bottom: 4f, top: 12f));
+            _store.Create(mire);
+            var resolver = new TacticianPlaceObjectsResolver<ModelData>(_tableState);
+
+            var placed = await Place(resolver, BottomZone(), MakeModels(10, Blade()));
+
+            Assert.That(placed, Has.Count.EqualTo(10));
+            Assert.That(BasesIn(mire, placed), Is.EqualTo(0), "no base deployed in the mire");
+        }
+
+        // #466: Flying takes no Dangerous terrain test (the AllTerrain waiver), so a flyer keeps the
+        // preferred spot - the avoidance must not cost a unit the rule does not touch.
+        [Test]
+        public async Task FlyingUnit_DeploysOnThePreferredLane_DangerousOrNot()
+        {
+            _store.Create(new ObjectiveData(new Position(30f, 24f), _store));
+            var mire = new TerrainData(ETerrainType.Difficult | ETerrainType.Dangerous,
+                new RectangularZone(left: 24f, right: 36f, bottom: 4f, top: 12f));
+            _store.Create(mire);
+            var resolver = new TacticianPlaceObjectsResolver<ModelData>(_tableState);
+
+            var models = MakeModels(4, Blade());
+            ((UnitData)_tableState.Units.Objects.Single()).AttachRuleDefinition(
+                new FDG.Rules.Dispatch.ResolvedRule("Flying", FDG.Rules.Dispatch.CoreRuleCatalog.Flying));
+            var placed = await Place(resolver, BottomZone(), models);
+
+            Assert.That(BasesIn(mire, placed), Is.EqualTo(4), "the flyer keeps the objective lane");
+        }
+
+        private static int BasesIn(ITerrain piece, List<PlacedObjectEntry<ModelData>> placed) =>
+            placed.Count(e => SweptBaseGeometry.DoesSweptBaseIntersectZone(piece.Shape,
+                new Float2(e.Position.x, e.Position.z), new Float2(e.Position.x, e.Position.z),
+                e.Binding.GetValue().BaseShape, e.Facing ?? new Float2(0f, 1f)));
+
         private static RectangularZone BottomZone() =>
             new RectangularZone(left: 0f, right: 48f, bottom: 0f, top: 12f);
 

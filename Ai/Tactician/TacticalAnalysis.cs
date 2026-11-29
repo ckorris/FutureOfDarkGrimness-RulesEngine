@@ -150,12 +150,22 @@ namespace FDG.Ai.Tactician
         /// ignore it, as there; the caller checks that.
         /// </summary>
         public static bool EndsInDangerousTerrain(IUnit unit, IReadOnlyList<ModelMoveEntry>? move,
+            IReadOnlyList<ITerrain> terrain) =>
+            ModelsEndingInDangerousTerrain(unit, move, terrain) > 0;
+
+        /// <summary>
+        /// #466: HOW MANY living models would end in Dangerous terrain - the count behind
+        /// <see cref="EndsInDangerousTerrain"/> (same footprint test, same Hold convention). One is enough to
+        /// owe the test; the count is what lets the planner tell "one toe still in" from "the whole unit
+        /// mid-mire" when no candidate gets everyone out.
+        /// </summary>
+        public static int ModelsEndingInDangerousTerrain(IUnit unit, IReadOnlyList<ModelMoveEntry>? move,
             IReadOnlyList<ITerrain> terrain)
         {
             List<ITerrain>? dangerous = null;
             foreach (ITerrain piece in terrain)
                 if (piece.TerrainType.HasFlag(ETerrainType.Dangerous)) (dangerous ??= new()).Add(piece);
-            if (dangerous == null) return false;
+            if (dangerous == null) return 0;
 
             Dictionary<IModel, Position>? ends = null;
             if (move != null)
@@ -164,6 +174,7 @@ namespace FDG.Ai.Tactician
                     if (entry.Positions.Count > 0)
                         (ends ??= new(ReferenceEqualityComparer.Instance))[entry.Model.GetValue()] = entry.Positions[^1];
             }
+            int count = 0;
             foreach (IModel model in unit.Models)
             {
                 if (!model.GetIsAlive()) continue;
@@ -172,9 +183,12 @@ namespace FDG.Ai.Tactician
                 foreach (ITerrain piece in dangerous)
                     if (SweptBaseGeometry.DoesSweptBaseIntersectZone(piece.Shape, point, point, model.BaseShape,
                             model.Facing))
-                        return true;
+                    {
+                        count++;
+                        break;
+                    }
             }
-            return false;
+            return count;
         }
 
         /// <summary>

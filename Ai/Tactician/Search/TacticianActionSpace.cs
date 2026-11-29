@@ -24,6 +24,7 @@ namespace FDG.Ai.Tactician.Search
     public sealed class TacticianActionSpace : IActionSpace
     {
         private readonly SearchOptions _options;
+        private TacticianRuleLookup? _rules; // #474 phase 3d: shared by the search's workers
 
         public TacticianActionSpace(SearchOptions options) => _options = options;
 
@@ -121,20 +122,30 @@ namespace FDG.Ai.Tactician.Search
             // establishes first.
             scratch.Planner.BeginActivation(binding);
             var candidatesTiming = SearchTiming.Start();
+            // #474: pruned by the planner's score within each family (the scorer's best always survives);
+            // the scores are kept so the kept candidates are not scored twice below.
+            var ranked = new Dictionary<MacroAction, float>(ReferenceEqualityComparer.Instance);
             List<MacroAction> candidates = MacroActionGenerator.Enumerate(scratch.Evaluator, scratch.Table,
-                binding, _options.CandidateBudget, scratch.SeeThroughFriendlyUnits);
+                binding, _options.CandidateBudget, scratch.SeeThroughFriendlyUnits,
+                rank: c => ranked[c] = scratch.Planner.Score(c));
             SearchTiming.Stop(SearchTiming.Stage.Candidates, candidatesTiming);
             List<string> offered = OfferableActions(self, scratch.Evaluator);
 
-            // Plan-bearing edges: candidate x its action, scored by the planner. A Hold that maps to
-            // Shoot also gets a Pass twin (same macro, same score, ranked after it): if the stage does
-            // not offer Shoot the Shoot edge closes and the Pass edge is the next in prior order -
-            // which is what the natural policy picks in that situation too.
+            // Plan-bearing edges: candidate x its action, scored by the planner.
+            // #473: a Hold is ONE edge - Shoot when the unit has something to shoot from where it stands
+            // (the planner's per-model check, the shoot stage's own test), Pass when it has not. It used to be
+            // Shoot plus a Pass twin at the same score, "in case the stage does not offer Shoot": with a
+            // narrow tree those two took both of a unit's opened edges, so no move was ever simulated for it,
+            // and the twin could out-visit a Shoot that WAS on offer and pass a loaded gun.
+            List<string> holdOffered = offered;
+            if (offered.Contains(ChooseActionStage.SHOOT_CHOICE_NAME) && !scratch.Planner.ActiveHasFireableTarget())
+                holdOffered = offered.Where(o => o != ChooseActionStage.SHOOT_CHOICE_NAME).ToList();
             var plan = new List<(MacroAction Macro, string Action, float Score, int Order)>();
             for (int i = 0; i < candidates.Count; i++)
             {
                 MacroAction candidate = candidates[i];
-                string? action = TacticianPlanner.ActionNameFor(candidate, offered);
+                string? action = TacticianPlanner.ActionNameFor(candidate,
+                    candidate.Intent == EMacroIntent.Hold ? holdOffered : offered);
                 // #191 search perf pass 2: the engine's Charge menu entry means "fight the enemy you are
                 // already touching" (ChooseActionStage.GetCanCharge: an enemy within the 3" melee
                 // cylinder). A charge FROM RANGE is a Move that ends in contact, then Charge on the
@@ -151,11 +162,10 @@ namespace FDG.Ai.Tactician.Search
                 }
                 if (action == null) continue;
                 var scoreTiming = SearchTiming.Start();
-                float score = scratch.Planner.Score(candidate);
+                float score = ranked.TryGetValue(candidate, out float rankedScore)
+                    ? rankedScore : scratch.Planner.Score(candidate);
                 SearchTiming.Stop(SearchTiming.Stage.Scoring, scoreTiming);
                 plan.Add((candidate, action, score, plan.Count));
-                if (candidate.Intent == EMacroIntent.Hold && action == ChooseActionStage.SHOOT_CHOICE_NAME)
-                    plan.Add((candidate, ChooseActionStage.PASS_CHOICE_NAME, score, plan.Count));
             }
 
             float[] priors = Softmax(plan.Select(p => p.Score).ToArray());
@@ -211,7 +221,7 @@ namespace FDG.Ai.Tactician.Search
             public bool SeeThroughFriendlyUnits;
         }
 
-        private static Scratch Load(SearchNode node)
+        private Scratch Load(SearchNode node)
         {
             if (node.Scratch is Scratch cached) return cached;
             if (node.Snapshot == null)
@@ -224,8 +234,12 @@ namespace FDG.Ai.Tactician.Search
             GameProgressData progress = GameProgressUtilities.TryGetProgress(store)
                 ?? throw new InvalidOperationException("TacticianActionSpace: the snapshot carries no GameProgressData.");
             var table = new TableState(store);
-            // The same bare evaluator the Tactician's own registry builds (TacticianResolverRegistryFactory).
-            var evaluator = new RuleEvaluator(new ProbabilisticDiceRoller());
+            // The same evaluator the Tactician's own registry builds (TacticianResolverRegistryFactory). #474
+            // phase 3d: with a rule resolver, so granted rules are read. Rule definitions do not change during a
+            // game, so one lookup - built from the first node materialised - serves every node of this search.
+            if (_rules == null && TacticianWeights.ReadGrantedRules > 0f)
+                System.Threading.Interlocked.CompareExchange(ref _rules, new TacticianRuleLookup(table), null);
+            var evaluator = new RuleEvaluator(new ProbabilisticDiceRoller(), ruleResolver: _rules);
             bool seeThrough = progress.Settings.SeeThroughFriendlyUnits;
             var planner = new TacticianPlanner(table, evaluator, decisionLog: null, seeThrough);
             var scratch = new Scratch

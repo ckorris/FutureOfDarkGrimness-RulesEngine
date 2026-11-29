@@ -14,8 +14,8 @@ namespace FDG.Ai.Tactician
     /// (an objective, a range band, a lane midpoint), every move is produced by the MovementPlanner
     /// ladder and is therefore one the engine accepts (G3).
     /// <para>
-    /// Pruning is diversity-preserving (Appendix A generator rule): the budget ranks candidates by
-    /// simple goal-progress WITHIN a family, but at least one feasible candidate of every family
+    /// Pruning is diversity-preserving (Appendix A generator rule): the budget ranks candidates
+    /// WITHIN a family (by the caller's ranker - the planner's score, #474), but at least one feasible candidate of every family
     /// survives, and nothing is pruned purely by immediate expected value - sacrificial plays (fatigue
     /// bait, throwaway blocks) must reach search. Sub-slice note: M11 MoveToCast / M12 DeliverCargo
     /// land with A3c-2 (they need the casting/transport queries).
@@ -73,7 +73,7 @@ namespace FDG.Ai.Tactician
 
         public static List<MacroAction> Enumerate(RuleEvaluator evaluator, ITableState tableState,
             DataBinding<UnitData> unit, int candidateBudget = DefaultCandidateBudget,
-            bool seeThroughFriendlyUnits = false)
+            bool seeThroughFriendlyUnits = false, Func<MacroAction, float>? rank = null)
         {
             var __probe = global::FDG.Ai.Tactician.Search.SearchTiming.Start();
             try
@@ -399,9 +399,187 @@ namespace FDG.Ai.Tactician
                 }
             }
 
-            return PruneWithDiversity(candidates, candidateBudget);
-        }
+            // M15 - leave Dangerous terrain (#466): a unit that activates with a base in a Dangerous piece
+            // has just tested (#446) and tests again next activation unless it gets out. Nothing above aims
+            // at "out": the objective / enemy goals usually lie across MORE of the piece than one move
+            // covers (it is typically Difficult too), so every candidate ended in it. Offer the nearest
+            // clear ground in up to two directions, at both budgets (Advance keeps the unit shooting; Rush
+            // reaches farther). Gated on standing in one, so a clean table generates nothing; Flying /
+            // Aircraft take no test and are skipped, and so is the last round (the next test is owed at
+            // an activation that never comes).
+            if (!ignoresAllTerrain
+                && !RoundEndProjection.IsLastRound(tableState)
+                && TacticalAnalysis.ModelsEndingInDangerousTerrain(self, null, terrain) > 0)
+            {
+                foreach (Position goal in ClearGroundGoals(start, living, rush, terrain))
+                {
+                    candidates.Add(Plan(EMacroIntent.LeaveDangerousTerrain,
+                        $"intent=LeaveDangerousTerrain to=({goal.x:F0},{goal.z:F0})",
+                        EActionType.Advance, unit, living, tableState, evaluator, goal, advanceBudget,
+                        canMoveThroughEnemies, ignoresDifficult, ignoresAllTerrain, goalRadius: 1f,
+                        sharedGrid: sharedGrid, scene: scene));
+                    candidates.Add(Plan(EMacroIntent.LeaveDangerousTerrain,
+                        $"intent=LeaveDangerousTerrain to=({goal.x:F0},{goal.z:F0}) rush",
+                        EActionType.Rush, unit, living, tableState, evaluator, goal, rushBudget,
+                        canMoveThroughEnemies, ignoresDifficult, ignoresAllTerrain, goalRadius: 1f,
+                        sharedGrid: sharedGrid, scene: scene));
+                }
+
+                // If the unit is going to move and CAN end clear, it does not end in the piece. This is a
+                // rule in the candidate list rather than a price because the Strategist's search cannot
+                // see the price: the test lands at the unit's next activation, beyond the tree's horizon,
+                // and the leaf evaluator knows nothing of terrain - so a move deeper into the mire looked
+                // free there however the one-ply planner scored it (the 2026-11-04 Bikers re-run still
+                // shuffled inside it with the cost alone). Standing still stays on the list (a marker or
+                // a firing position can be worth the test - the planner's cost decides that one), and so
+                // does a charge that lands (the fight is its own argument).
+                if (candidates.Any(c => c.Intent == EMacroIntent.LeaveDangerousTerrain
+                        && TacticalAnalysis.ModelsEndingInDangerousTerrain(self, c.Move, terrain) == 0))
+                {
+                    candidates.RemoveAll(c => c.Intent != EMacroIntent.Hold
+                        && !(c.ActionType == EActionType.Charge && c.Feasibility == EFeasibility.Reachable)
+                        && TacticalAnalysis.ModelsEndingInDangerousTerrain(self, c.Move, terrain) > 0);
+                }
+            }
+
+            // #474: twins are folded only when something has to be cut anyway. Under the budget the list goes
+            // out as generated, every family under its own label (the generator tests read those).
+            if (candidates.Count > candidateBudget) candidates = DistinctPlays(candidates);
+            return PruneWithDiversity(candidates, candidateBudget, rank);
+            }
             finally { global::FDG.Ai.Tactician.Search.SearchTiming.Stop(global::FDG.Ai.Tactician.Search.SearchTiming.Stage.Enumerate, __probe); }
+        }
+
+        /// <summary>
+        /// #474: one candidate per PLAY. Two candidates are the same play when the engine would execute them
+        /// identically - same action type, same per-model paths - whatever goal produced them: far markers in
+        /// one direction clip to the same stub, three enemies in one transport give three identical approaches.
+        /// After selection only the move and the action type are used (the target is scoring bookkeeping), so a
+        /// twin is a wasted budget slot - and, ranked by score, twins land next to each other at the top, where
+        /// the search's narrow widening opens the same move twice (measured before this: the two best kept
+        /// candidates were one play in 11% of 899 unit-positions). A Charge keeps its target in the key: the
+        /// exchange it is scored on is that enemy's. Among twins the best feasibility class survives (it carries
+        /// the reachable tie-break), then the first generated.
+        /// </summary>
+        private static List<MacroAction> DistinctPlays(List<MacroAction> candidates)
+        {
+            var slotOf = new Dictionary<long, int>(candidates.Count);
+            var distinct = new List<MacroAction>(candidates.Count);
+            foreach (MacroAction candidate in candidates)
+            {
+                long key = PlayKey(candidate);
+                if (!slotOf.TryGetValue(key, out int slot))
+                {
+                    slotOf[key] = distinct.Count;
+                    distinct.Add(candidate);
+                }
+                else if (FeasibilityRank(candidate) > FeasibilityRank(distinct[slot]))
+                {
+                    distinct[slot] = candidate;
+                }
+            }
+            return distinct;
+        }
+
+        private static long PlayKey(MacroAction candidate)
+        {
+            unchecked
+            {
+                ulong hash = 14695981039346656037UL;
+                void Mix(long value) => hash = (hash ^ (ulong)value) * 1099511628211UL;
+                Mix((long)candidate.ActionType);
+                if (candidate.ActionType == EActionType.Charge && candidate.TargetEnemy != null)
+                    Mix(System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(candidate.TargetEnemy));
+                foreach (ModelMoveEntry entry in candidate.Move)
+                {
+                    Mix(entry.Positions.Count);
+                    foreach (Position point in entry.Positions)
+                    {
+                        Mix((long)MathF.Round(point.x * 100f));
+                        Mix((long)MathF.Round(point.z * 100f));
+                    }
+                }
+                return (long)hash;
+            }
+        }
+
+        // M15 goal search (#466). Slack added to each base's radius so the moved unit lands clear of the
+        // piece rather than brushing it, the sweep's resolution, and how far apart two exits must point to
+        // count as different ways out.
+        private const float LeaveDangerousMarginInches = 0.25f;
+        private const float LeaveDangerousStepInches = 0.5f;
+        private const int LeaveDangerousDirections = 16;
+        private const float LeaveDangerousMinSpreadCos = 0.5f; // 60 degrees
+
+        /// <summary>
+        /// The nearest centroids, in up to two well-separated directions, at which the unit - shifted
+        /// rigidly as it stands, each base by its circumscribing disc - is on the table and clear of every
+        /// Dangerous and Impassible piece. The formation itself, not a disc around it: a unit deployed
+        /// against its table edge would never fit a bounding disc there, and that is exactly where a mire in
+        /// a deployment zone catches it. Searched out to <paramref name="maxReach"/>, deliberately farther
+        /// than one move through a Difficult piece covers: a unit that cannot get clear this activation is
+        /// still aimed at the nearest edge, so its next move finishes the job.
+        /// </summary>
+        private static List<Position> ClearGroundGoals(Position start, List<DataBinding<ModelData>> living,
+            float maxReach, List<ITerrain> terrain)
+        {
+            var bases = living.Select(mb => (Offset: (X: mb.GetValue().Position.x - start.x,
+                    Z: mb.GetValue().Position.z - start.z),
+                Radius: mb.GetValue().BaseShape.CircumscribedRadiusInches)).ToList();
+
+            List<ITerrain> avoid = terrain
+                .Where(t => t.TerrainType.HasFlag(ETerrainType.Dangerous)
+                    || t.TerrainType.HasFlag(ETerrainType.Impassible))
+                .ToList();
+
+            var exits = new List<(float Distance, float DirX, float DirZ, Position Goal)>();
+            for (int i = 0; i < LeaveDangerousDirections; i++)
+            {
+                float angle = i * (2f * MathF.PI / LeaveDangerousDirections);
+                float dirX = MathF.Cos(angle), dirZ = MathF.Sin(angle);
+                for (float d = LeaveDangerousStepInches; d <= maxReach; d += LeaveDangerousStepInches)
+                {
+                    var goal = new Position(start.x + dirX * d, start.z + dirZ * d);
+                    bool offTable = false, blocked = false;
+                    foreach (var (offset, radius) in bases)
+                    {
+                        float x = goal.x + offset.X, z = goal.z + offset.Z;
+                        // The table edge takes no slack (and a hair of tolerance): a unit deployed flush
+                        // against its edge slides along it legally.
+                        float edge = radius - 0.01f;
+                        if (x < edge || z < edge
+                            || x > GameWideConstants.DEFAULT_TABLE_WIDTH_INCHES - edge
+                            || z > GameWideConstants.DEFAULT_TABLE_HEIGHT_INCHES - edge)
+                        {
+                            offTable = true;
+                            break;
+                        }
+                        var point = new Float2(x, z);
+                        if (avoid.Any(piece => piece.Shape.DoesPathIntersectZone(point, point,
+                                radius + LeaveDangerousMarginInches)))
+                            blocked = true;
+                    }
+                    if (offTable) break; // a base past the edge only gets farther past it this way
+                    if (blocked) continue;
+                    exits.Add((d, dirX, dirZ, goal));
+                    break;
+                }
+            }
+
+            var goals = new List<Position>();
+            (float DirX, float DirZ)? first = null;
+            foreach (var exit in exits.OrderBy(e => e.Distance))
+            {
+                if (first is (float fx, float fz))
+                {
+                    if (exit.DirX * fx + exit.DirZ * fz > LeaveDangerousMinSpreadCos) continue;
+                    goals.Add(exit.Goal);
+                    break;
+                }
+                first = (exit.DirX, exit.DirZ);
+                goals.Add(exit.Goal);
+            }
+            return goals;
         }
 
         // M11: for each affordable spell, the intended target is the highest-value legal-affinity
@@ -644,15 +822,31 @@ namespace FDG.Ai.Tactician
         }
 
         /// <summary>
-        /// Diversity-preserving pruning (Appendix A): rank by goal progress WITHIN each family, then
-        /// round-robin across families so every feasible family keeps at least one candidate before
-        /// any family gets its second. Never ranks across families by value - that is search's job.
+        /// Diversity-preserving pruning (Appendix A): rank WITHIN each family, then round-robin across
+        /// families so every feasible family keeps at least one candidate before any family gets its
+        /// second. Never ranks across families by value - that is search's job.
+        /// <para>
+        /// #474: the within-family order is the caller's <paramref name="rank"/> (the planner's score)
+        /// when one is given. Without it the order is the feasibility class and then GENERATION order -
+        /// table order for objectives, unit value for enemies - so with five markers and a budget that
+        /// gives most families one or two slots, which objective run survived had nothing to do with
+        /// which marker was worth running at. Measured on 78 replay positions: the generator made 37
+        /// candidates on average, kept 16, and in 16 positions the best-scoring candidate was among the
+        /// ones dropped. Ranked by score, each family's best survives round 0, so the scorer's top
+        /// candidate can never be pruned; the one-per-family guarantee is untouched, so a sacrificial
+        /// play still reaches search as its family's representative.
+        /// </para>
         /// </summary>
-        private static List<MacroAction> PruneWithDiversity(List<MacroAction> candidates, int budget)
+        private static List<MacroAction> PruneWithDiversity(List<MacroAction> candidates, int budget,
+            Func<MacroAction, float>? rank = null)
         {
+            // Nothing to cut: keep generation order and spare the caller's ranker a pass.
+            if (rank != null && candidates.Count <= budget) rank = null;
             var byFamily = candidates
                 .GroupBy(c => c.Intent)
-                .Select(g => g.OrderByDescending(FeasibilityRank).ToList())
+                .Select(g => rank != null
+                    ? g.OrderByDescending(rank).ToList()
+                    : g.OrderByDescending(FeasibilityRank).ToList())
                 .ToList();
 
             var kept = new List<MacroAction>();

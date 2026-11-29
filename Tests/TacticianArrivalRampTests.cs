@@ -68,7 +68,11 @@ namespace FDG.Tests
             // endpoints at z=17 and z=10 both sat outside the projected band and scored identically
             // (zero forecast); the ramp makes the near-outside endpoint pay a partial premium, so
             // the scores must now be strictly ordered by depth: inside < just-outside < far-outside.
-            DataBinding<UnitData> us = MakeUnitAt(_us, 5, Rifle(), i => new Position(24f + i * 1.1f, 20f));
+            // #474: OUR guns are 6" sidearms, so no endpoint here is a firing position against the arriving
+            // line (slice 2b pays for one) and the score stays the bare forecast this test is about.
+            DataBinding<UnitData> us = MakeUnitAt(_us, 5,
+                new Weapon("Sidearm", rangeInches: 6f, attacks: 1, armorPenetration: 0),
+                i => new Position(24f + i * 1.1f, 20f));
             MakeUnitAt(_them, 3, Rifle(), i => new Position(24f + i * 1.1f, 60f));
             var planner = new TacticianPlanner(_tableState, _evaluator);
             planner.BeginActivation(us);

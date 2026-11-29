@@ -10,25 +10,39 @@ namespace FDG.Ai.Tactician
     /// game's own army-load resolver was built from (<c>GameBootstrap.BuildRuleResolver</c> /
     /// <c>RestoreArmyRuleData</c>). Built lazily, once: army rule data never changes mid-game.
     /// <para>
-    /// The Tactician's evaluator is still the bare one (no resolver: granted-rule read-back stays the recorded #191
-    /// gap). This lookup only answers "what does the rule named X do" for a policy that has to price a choice
-    /// BEFORE it is granted - an activation pick's helper rule (<see cref="Resolvers.TacticianAbilityEffectResolver"/>).
+    /// Two readers. A policy that has to price a choice BEFORE it is granted asks "what does the rule named X do"
+    /// (an activation pick's helper rule - <see cref="Resolvers.TacticianAbilityEffectResolver"/>). And since #474
+    /// phase 3d it IS the resolver behind the Tactician's evaluator, which until then was bare: a rule a unit holds
+    /// through a RuleGrant token (an aura's Regeneration, a spell's buff or debuff) was invisible to every estimate
+    /// - the #191 gap. <see cref="RuleEvaluator"/> walks grants only when it has a resolver.
     /// </para>
     /// </summary>
-    public sealed class TacticianRuleLookup
+    public sealed class TacticianRuleLookup : IRuleResolver
     {
         private readonly ITableState _tableState;
-        private RuleResolver? _resolver;
+        private readonly object _gate = new();
+        private volatile RuleResolver? _resolver;
 
         public TacticianRuleLookup(ITableState tableState)
         {
             _tableState = tableState;
         }
 
-        public bool TryResolve(string ruleName, out ResolvedRule rule)
+        public bool TryResolve(string ruleName, out ResolvedRule rule) => Resolver().TryResolve(ruleName, out rule);
+
+        public ResolvedRule Resolve(string rule) => Resolver().Resolve(rule);
+
+        public IEnumerable<Rules.Definitions.SpecialRuleDefinition> Definitions => Resolver().Definitions;
+
+        // Built once, on first use (search workers share one lookup, hence the lock).
+        private RuleResolver Resolver()
         {
-            _resolver ??= Build(_tableState);
-            return _resolver.TryResolve(ruleName, out rule);
+            RuleResolver? resolver = _resolver;
+            if (resolver != null) return resolver;
+            lock (_gate)
+            {
+                return _resolver ??= Build(_tableState);
+            }
         }
 
         private static RuleResolver Build(ITableState tableState)

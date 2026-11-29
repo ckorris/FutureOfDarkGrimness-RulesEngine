@@ -156,6 +156,7 @@ namespace FDG.Ai.Tactician
             {
                 float reach = RangeRuleQueries.EffectiveRange(
                     attacker.GetValue(), weapon, defender.GetValue(), evaluator);
+                DistanceThresholdProbe.Note(reach); // #474: the estimate's own distance gate (see the probe's contract)
                 if (reach < context.DistanceInches) continue;
 
                 // #363: terrain between the two positions scales every weapon that needs a lane -
@@ -446,7 +447,7 @@ namespace FDG.Ai.Tactician
 
             // --- DetermineHitRollStage mirror. (Not mirrored: ClaimTargetMarks - claiming mutates tokens. #442:
             // granted hit buffs and the Target/Spotter/Tag markers ARE mirrored now, read with PeekNet / counts.)
-            NoteIf(def.Tokens.GetAllTokens(TokenType.Mark).Any(),
+            NoteIf(def.Tokens.HasToken(TokenType.Mark),
                 "defender carries Mark tokens: unpriced (claiming them mutates state)", notes);
 
             // #191 search perf pass 5: the defender's living models once per volley (three dispatches
@@ -985,9 +986,9 @@ namespace FDG.Ai.Tactician
         }
 
         // #442: TargetMarkerSpend.ConsumeNet's total for one attack, as the AI answers its prompts (spend every Spotter
-        // marker, remove one Tag token): persistent + spendable + one single-spend. Read-only. Approximation: the engine
-        // spends spendable markers on the FIRST volley that rolls, this gives them to each volley of a multi-weapon
-        // attack (the Tactician places no markers itself; they reach it only from an opponent's Spotters).
+        // marker, remove one Tag token): persistent + spendable + one single-spend. Read-only. Exact for a multi-weapon
+        // attack since #470: the engine decides once per attack (MarkerSpendLedger) and every volley against that
+        // target folds the same bonus, which is what giving it to each volley here models.
         private static int MarkerNet(UnitData defender, ERollKind roll)
         {
             (TokenType persistent, TokenType spendable, TokenType singleSpend) = roll == ERollKind.Hit

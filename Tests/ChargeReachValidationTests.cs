@@ -198,6 +198,43 @@ namespace FDG.Tests
             Assert.That(ok, Is.True);
         }
 
+        // --- #468: the two halves of the rule, exposed so a front end can gate a waypoint at click time ---
+
+        [Test]
+        public void AnyModelEndsInMeleeReach_MatchesTheValidatorsContactTest()
+        {
+            DataBinding<ModelData> model = MakeModel(new Position(0, 0));
+            var move = new List<ModelMoveEntry> { new(model, new List<Position> { new Position(15, 0) }) };
+
+            //Same geometry as the accept / reject pair above: gap 2.5" is contact, gap 3.5" is not.
+            Assert.That(MovementUtilities.AnyModelEndsInMeleeReach(move,
+                new List<EnemyModelFootprint> { new(new Position(19.0f, 0), 0.75f, 0) }), Is.True);
+            Assert.That(MovementUtilities.AnyModelEndsInMeleeReach(move,
+                new List<EnemyModelFootprint> { new(new Position(20f, 0), 0.75f, 0) }), Is.False);
+        }
+
+        [Test]
+        public void AnyModelEndsInMeleeReach_AHeldModelCountsWhereItStands_AnAircraftNever()
+        {
+            DataBinding<ModelData> held = MakeModel(new Position(10, 0));
+            var moves = new List<ModelMoveEntry> { new(held, new List<Position>()) };
+
+            Assert.That(MovementUtilities.AnyModelEndsInMeleeReach(moves,
+                new List<EnemyModelFootprint> { new(new Position(13f, 0), 0.75f, 0) }), Is.True,
+                "a model that does not move is measured at its standing position");
+            Assert.That(MovementUtilities.AnyModelEndsInMeleeReach(moves,
+                new List<EnemyModelFootprint> { new(new Position(13f, 0), 0.75f, 0, uncontactable: true) }), Is.False,
+                "an uncontactable enemy (Aircraft, #029) is no charge target");
+        }
+
+        [Test]
+        public void IsPastRush_UsesTheValidatorsTolerance()
+        {
+            Assert.That(MovementUtilities.IsPastRush(12f, 12f), Is.False, "exactly Rush is still a Rush");
+            Assert.That(MovementUtilities.IsPastRush(12.00005f, 12f), Is.False);
+            Assert.That(MovementUtilities.IsPastRush(12.01f, 12f), Is.True);
+        }
+
         private DataBinding<ModelData> MakeModel(Position initialPosition, IBaseShape? baseShape = null)
         {
             ModelData modelData = new ModelData(

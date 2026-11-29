@@ -39,6 +39,14 @@ namespace FDG.Stages
 
         public List<ITerrain> RelevantTerrain { get; }
 
+        /// <summary>
+        /// #471: non-null when the unit may not charge after this move - it teleported past 3" this activation,
+        /// which made the activation a Rush. The move then has no charge-only band and may not END inside an
+        /// enemy's 1" standoff (#206 would oblige a charge the unit cannot make). The text is the reason, worded
+        /// for the player. Null for every ordinary move.
+        /// </summary>
+        public string? NoChargeNote => null;
+
         public bool TryGetMovementDistance(out float distance);
 
         public bool TryGetPaths(out IReadOnlyList<ModelMoveEntry> paths);
@@ -72,6 +80,8 @@ namespace FDG.Stages
 
 
         public DataBinding<UnitData> MovingUnit { get; private set; }
+
+        public string? NoChargeNote { get; set; }
 
         public float MaxAdvanceDistance
         {

@@ -125,7 +125,7 @@ namespace FDG.Stages
             if (!fatiguedInMelee)
             {
                 markerNet = await TargetMarkerSpend.ConsumeNet(GameContext,
-                    metaData.AttackingUnit.PlayerID(), defender, ERollKind.Hit);
+                    metaData.AttackingUnit.PlayerID(), defender, ERollKind.Hit, metaData.MarkerSpends);
                 results.HitRollNeeded -= markerNet;
             }
 

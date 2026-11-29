@@ -54,6 +54,7 @@ namespace FDG
         // batch grouping must not split on it (same-name weapons share a key in practice anyway).
         public bool Equals(IWeapon x, IWeapon y)
         {
+            if (ReferenceEquals(x, y)) return true;
             return x.Name == y.Name && x.RangeInches == y.RangeInches
                 && x.Attacks == y.Attacks && x.ArmorPenetration == y.ArmorPenetration
                 && HaveSameRules(x, y);
@@ -77,6 +78,19 @@ namespace FDG
             {
                 return false;
             }
+
+            // #474 perf: the two lists are nearly always the same rules in the same order (copies of one
+            // weapon profile) - settle that without the scratch list. Batching runs once per volley estimate.
+            int count = x.RuleDefinitions.Count;
+            if (count == 0) return true;
+            bool sameOrder = true;
+            for (int i = 0; i < count && sameOrder; i++)
+            {
+                ResolvedRule a = x.RuleDefinitions[i], b = y.RuleDefinitions[i];
+                sameOrder = ReferenceEquals(a, b)
+                    || (a.Definition == b.Definition && a.Arguments.SequenceEqual(b.Arguments));
+            }
+            if (sameOrder) return true;
 
             List<ResolvedRule> unmatched = y.RuleDefinitions.ToList();
             foreach (ResolvedRule rule in x.RuleDefinitions)

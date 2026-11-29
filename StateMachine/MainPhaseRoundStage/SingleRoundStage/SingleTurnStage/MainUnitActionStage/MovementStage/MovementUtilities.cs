@@ -429,10 +429,36 @@ namespace FDG.Stages
             int culprit = -1;
             for (int i = 0; i < geometry.Length && culprit < 0; i++)
             {
-                if (geometry[i].TotalDistance > maxRushDistanceFor(geometry[i].Move) + 0.0001f) culprit = i;
+                if (IsPastRush(geometry[i].TotalDistance, maxRushDistanceFor(geometry[i].Move))) culprit = i;
             }
             if (culprit < 0) return;
 
+            if (AnyModelEndsInMeleeReach(geometry, enemyFootprints)) return;
+
+            sink.Add(EErrorReasonType.ChargeRangeRequiresMeleeReach, geometry[culprit].Move.Model);
+        }
+
+        /// <summary>
+        /// #468: whether a move of <paramref name="totalDistance"/> has left the Rush budget and entered the
+        /// charge-only reach - the trigger of <see cref="ValidateChargeReach"/>, shared with front ends that
+        /// gate a waypoint at click time so they use the same tolerance the Done gate does.
+        /// </summary>
+        public static bool IsPastRush(float totalDistance, float maxRushDistance) =>
+            totalDistance > maxRushDistance + 0.0001f;
+
+        /// <summary>
+        /// #468: the other half of <see cref="ValidateChargeReach"/> - whether ANY model of the move ends
+        /// within melee reach (base to base, at the facing the move leaves it at) of a contactable enemy.
+        /// A model with no waypoints is measured where it stands. Front ends ask this before accepting a
+        /// waypoint past the Rush budget, so a move they accept is one the validator accepts.
+        /// </summary>
+        public static bool AnyModelEndsInMeleeReach(List<ModelMoveEntry> moves,
+            IEnumerable<EnemyModelFootprint> enemyFootprints) =>
+            AnyModelEndsInMeleeReach(BuildGeometry(moves), AsReadOnly(enemyFootprints));
+
+        private static bool AnyModelEndsInMeleeReach(MoveGeometry[] geometry,
+            IReadOnlyList<EnemyModelFootprint> enemyFootprints)
+        {
             float meleeRange = GameWideConstants.MELEE_RANGE_INCHES_HORIZONTAL;
             float reject = meleeRange + 0.0001f + REJECT_MARGIN_INCHES;
             for (int i = 0; i < geometry.Length; i++)
@@ -446,11 +472,11 @@ namespace FDG.Stages
                     EnemyModelFootprint enemy = enemyFootprints[e];
                     if (enemy.Uncontactable) continue;
                     if (Distance2D(g.End, enemy.Center) - g.Reach - enemy.CircumscribedRadiusInches > reject) continue;
-                    if (BaseShapeGeometry.FootprintGap(hull, enemy.Hull) <= meleeRange + 0.0001f) return;
+                    if (BaseShapeGeometry.FootprintGap(hull, enemy.Hull) <= meleeRange + 0.0001f) return true;
                 }
             }
 
-            sink.Add(EErrorReasonType.ChargeRangeRequiresMeleeReach, geometry[culprit].Move.Model);
+            return false;
         }
 
         // Pre-sized, and built ONCE per ValidatePaths call (#191 search perf pass): the search validates

@@ -33,10 +33,12 @@ namespace FDG.Ai.Tactician
             var registry = new TacticianRegistry(
                 AiResolverRegistryFactory.BuildSoloRules(tableState, playerID, options.Seed, options.SlotID));
 
-            // A bare evaluator: rules attached to units/weapons evaluate fully; granted-token
-            // read-back (aura buffs) needs the game's own resolver-backed evaluator, which resolvers
-            // do not receive today - recorded gap in the #191 ledger.
-            var evaluator = new Rules.Dispatch.RuleEvaluator(new ProbabilisticDiceRoller());
+            // #474 phase 3d: the evaluator carries a resolver (core catalog + every army's definitions, built
+            // lazily from the table), so rules held through RuleGrant tokens - aura and spell grants - are read
+            // in every estimate. It was bare until then (the #191 ledger's recorded gap): only rules attached to
+            // units and weapons evaluated.
+            var evaluator = new Rules.Dispatch.RuleEvaluator(new ProbabilisticDiceRoller(),
+                ruleResolver: TacticianWeights.ReadGrantedRules > 0f ? new TacticianRuleLookup(tableState) : null);
             planner = new TacticianPlanner(tableState, evaluator, options.DecisionLog,
                 options.SeeThroughFriendlyUnits);
 

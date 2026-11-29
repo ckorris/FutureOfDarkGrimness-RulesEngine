@@ -68,6 +68,11 @@ namespace FDG
         /// never read), the charge's Impact hits (their own hit-taking event, #423 D3) and single-volley harnesses.</summary>
         public ParryBudget? ParryBudget => null;
 
+        /// <summary>#470: the spendable-marker decisions this attack has made, shared by every weapon group of one
+        /// <see cref="ICombatActionContext"/> (shooting and melee alike). Null (the default) asks per roll: spell
+        /// damage, the charge's Impact hits and single-volley harnesses, each of which is its own attack.</summary>
+        public MarkerSpendLedger? MarkerSpends => null;
+
         //TODO: Next value can replace everything after?
         public void AddResult<TResult>(TResult result);
 
@@ -106,6 +111,7 @@ namespace FDG
 
         public ParryBudget? ParryBudget { get; private set; }
 
+        public MarkerSpendLedger? MarkerSpends { get; private set; }
 
         private QueryableResults _queryableResults = new QueryableResults();
 
@@ -115,7 +121,7 @@ namespace FDG
             float chargeOriginDistanceInches = 0f,
             EUnpredictableBranch unpredictableBranch = EUnpredictableBranch.None,
             int burstShotIndex = 0, bool isBonusAttack = false, float? attackCountOverride = null,
-            ParryBudget? parryBudget = null)
+            ParryBudget? parryBudget = null, MarkerSpendLedger? markerSpends = null)
         {
             GameContext = gameContext;
             AttackingUnit = attackingUnit;
@@ -132,6 +138,7 @@ namespace FDG
             IsBonusAttack = isBonusAttack;
             AttackCountOverride = attackCountOverride;
             ParryBudget = parryBudget;
+            MarkerSpends = markerSpends;
         }
 
         public void AddResult<TResult>(TResult result)

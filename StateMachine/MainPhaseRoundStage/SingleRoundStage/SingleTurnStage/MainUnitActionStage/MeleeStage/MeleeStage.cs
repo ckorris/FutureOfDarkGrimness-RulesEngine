@@ -39,7 +39,7 @@ namespace FDG.Stages
             // this charge was declared from. Handed down so the "shoots or charges enemies over 9\" away"
             // rules can gate their melee arm once the defender is picked.
             return new CombatActionContext(contextSelf.GameContext, contextSelf.ActivatingUnit,
-                isMelee: true, attackerMoved: contextSelf.HasMoved, isCharging: true,
+                isMelee: true, attackerMoved: contextSelf.IsNotHolding, isCharging: true,
                 activationContext: contextSelf);
         }
 

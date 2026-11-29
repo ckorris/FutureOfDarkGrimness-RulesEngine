@@ -58,6 +58,18 @@ namespace FDG.Stages
                 return false;
             }
 
+            // #477: OPR 3.6.1 Immobile "May not move or be moved" - the unit's own post-combat move (Harassing, Hit &
+            // Run, Guerrilla) is not offered, like the Shaken gate above: Debug-logged only (a rule the unit can never
+            // use is not news after every attack), the budget kept. GameOperationServices.MoveUnit would refuse it
+            // anyway; gating here keeps the refusal out of the player log.
+            string? forbiddenBy = Rules.Dispatch.CapabilityRuleQueries.MovementForbiddenBy(unit, gameContext.RuleEvaluator);
+            if (forbiddenBy != null)
+            {
+                OperationApplier.ApplyTokenOperations(operations);
+                gameContext.LogDebug($"{unit.Name} is {forbiddenBy} (may not move or be moved) - post-combat move not offered.");
+                return false;
+            }
+
             // Budget already spent this round → don't even offer the move again. Any token ops sharing
             // the hook still apply — a non-move rule's markers must not vanish just because the move
             // budget is gone (ApplyTokenOperations ignores the move ops themselves, so nothing double-fires).

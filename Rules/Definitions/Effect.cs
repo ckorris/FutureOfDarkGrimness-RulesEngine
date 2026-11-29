@@ -1927,6 +1927,10 @@ public abstract record Effect
     {
         public override void Apply(RuleInvocation ruleInvocation, List<RuleOperation> operations)
         {
+            // #477: a unit that may not be moved (OPR 3.6.1 Immobile) takes no activation-start move - checked before
+            // the roll so the die stream is untouched. Only ActivationStartStage's passive walk sets the flag.
+            if (ruleInvocation.Hook is Dispatch.Contexts.ActivationStartContext { MovementForbidden: true }) return;
+
             // Σ face·count over the histogram, like Heal: a distance is a continuous magnitude, so the
             // probabilistic roller's expected value is meaningful here (unlike a pass/fail test, which must
             // ride RollDecisive to stay binary).

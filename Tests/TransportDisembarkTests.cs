@@ -99,6 +99,29 @@ namespace FDG.Tests
             Assert.That(finished, Is.True, "loops back to Choose Action.");
         }
 
+        // #477 follow-up: OPR 3.6.1 Immobile "May not move or be moved" binds the transport, not its passengers -
+        // disembarking is placing the PASSENGER (plan D5), so a unit inside an Immobile transport (the Drop Pod) still
+        // gets out.
+        [Test]
+        public async Task DisembarkStage_FromAnImmobileTransport_StillPlacesThePassengers()
+        {
+            var requester = new CannedPlaceRequester(new Position(12f, 10f));
+            var ctx = new TriggeredMoveTestContext(_store, requester);
+            DataBinding<UnitData> pod = MakeTransport("Drop Pod", capacity: 11, deployed: true);
+            pod.GetValue().AttachRuleDefinition(new ResolvedRule("Immobile", CoreRuleCatalog.Immobile));
+            DataBinding<UnitData> squad = MakeSquadWithDisembark("Grunts", modelCount: 2);
+            TransportUtilities.Embark(squad.GetValue(), pod.GetValue());
+
+            var stage = new DisembarkStage(ctx, new NoOpLayer<IUnitActionContext>());
+            stage.OnFinished.Bind("OnFinished");
+            await stage.Enter(NewActivation(ctx, squad));
+
+            Assert.That(TransportUtilities.IsEmbarked(squad.GetValue()), Is.False);
+            Assert.That(squad.GetValue().GetIsOnBattlefield(), Is.True);
+            Assert.That(pod.GetValue().ModelBindings[0].GetValue().Position.x, Is.EqualTo(10f).Within(0.001f),
+                "the pod itself stays put");
+        }
+
         // #309: a networked client's renderer snapshots the unit's battlefield status from the
         // replicated state at the moment each model position lands (the position binding's
         // OnValueChanged - the same event ridden here). The EmbarkedIn clear must therefore

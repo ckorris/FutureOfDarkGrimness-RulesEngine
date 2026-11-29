@@ -171,6 +171,34 @@ namespace FDG.Tests
             Assert.That(requester.Reposition, Is.Not.Null, "the deploy-time reposition is still offered");
         }
 
+        // #477 follow-up: a deploy-time reposition authored as a TRIGGERED MOVE (the RuleValidator-recognised
+        // Deployment_OnUnitDeployed shape; no shipped rule uses it today) runs through AbilityEffectChoice ->
+        // GameOperationServices.MoveUnit. It is still part of deploying the unit, so an Immobile unit is offered it
+        // exactly as it is offered the placement form above (owner ruling: deploy-time repositions stay possible).
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task ADeployTimeTriggeredMove_IsOfferedToImmobileAndPlainUnitsAlike(bool immobile)
+        {
+            var rule = new SpecialRuleDefinition("Forward Drop",
+                System.Array.Empty<HookEntry>(),
+                new[]
+                {
+                    new ActivatedAbility(EHookID.Deployment_OnUnitDeployed, new Cost.OncePerGame(),
+                        new TargetSelector(0f, 1, 1, ETargetAffinity.Self, RequireLineOfSight: false),
+                        new Effect.TriggeredMove(6f, IsOptional: true), new Condition.MostModelsHaveThisRule()),
+                });
+            DataBinding<UnitData> pod = MakeUnit(_us, "Drop Pod", rule);
+            if (immobile) pod.GetValue().AttachRuleDefinition(new ResolvedRule("Immobile", CoreRuleCatalog.Immobile));
+            MakeArmy(_us, pod);
+
+            var requester = new DeployThenMoveRequester(deployAt: new Position(36f, 5f), dz: 2f);
+            await RunDeployUnit(requester, pod);
+
+            Assert.That(requester.MovesAsked, Is.EqualTo(1), "the deploy-time move is offered");
+            Assert.That(pod.GetValue().ModelBindings[0].GetValue().Position.z, Is.EqualTo(7f).Within(0.001f),
+                "and taken");
+        }
+
         // --- helpers ---
 
         private static SpecialRuleDefinition Definition(string name) =>
@@ -238,6 +266,45 @@ namespace FDG.Tests
                             reposition ? m.GetValue().Position : new Position(_deployAt.x + i * 1.1f, _deployAt.z)))
                             .ToList();
                         return Task.FromResult((TReply)(object)new Selected<List<PlacedObjectEntry<ModelData>>>(entries));
+                    default:
+                        throw new InvalidOperationException("Unexpected request: " + request.GetType());
+                }
+            }
+        }
+
+        // Says yes to the deploy ability, deploys the unit in a line at deployAt, and answers a movement-path request
+        // by shifting every model dz (#477 follow-up).
+        private sealed class DeployThenMoveRequester : IPlayerRequestByID
+        {
+            private readonly Position _deployAt;
+            private readonly float _dz;
+            public int MovesAsked;
+
+            public DeployThenMoveRequester(Position deployAt, float dz)
+            {
+                _deployAt = deployAt;
+                _dz = dz;
+            }
+
+            public Task<TReply> RequestDecision<TRequest, TReply>(TRequest request)
+                where TRequest : IStageTaskRequest<TReply>
+            {
+                switch (request)
+                {
+                    case YesNoRequest:
+                        return Task.FromResult((TReply)(object)true);
+                    case PlaceObjectsRequest<ModelData> place:
+                        var entries = place.ModelsToPlace.Select((m, i) => new PlacedObjectEntry<ModelData>(m,
+                            new Position(_deployAt.x + i * 1.1f, _deployAt.z))).ToList();
+                        return Task.FromResult((TReply)(object)new Selected<List<PlacedObjectEntry<ModelData>>>(entries));
+                    case DefineMovementPathRequest move:
+                        MovesAsked++;
+                        var paths = move.UnitDataBinding.GetValue().ModelBindings
+                            .Select(m => new ModelMoveEntry(m, new List<Position>
+                            {
+                                new Position(m.GetValue().Position.x, m.GetValue().Position.z + _dz),
+                            })).ToList();
+                        return Task.FromResult((TReply)(object)new Selected<List<ModelMoveEntry>>(paths));
                     default:
                         throw new InvalidOperationException("Unexpected request: " + request.GetType());
                 }

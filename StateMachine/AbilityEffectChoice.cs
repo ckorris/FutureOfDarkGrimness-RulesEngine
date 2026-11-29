@@ -51,9 +51,11 @@ namespace FDG.Stages
         ///
         /// <para>#408: with <paramref name="allowCancel"/> the prompt offers Back, and a Back reply returns
         /// null having applied nothing - the caller backs out of whatever it was doing.</para>
+        /// <para>#477: <paramref name="atDeployment"/> (DeployUnitStage only) runs the executor as a deployment, so a
+        /// deploy-time triggered move is placement and an Immobile unit still takes it.</para>
         /// </summary>
         public static async Task<Outcome?> Resolve(IGameContext gameContext, PlayerID player, IUnit unit,
-            IReadOnlyList<AbilityOffer> options, string occasion, bool allowCancel = false)
+            IReadOnlyList<AbilityOffer> options, string occasion, bool allowCancel = false, bool atDeployment = false)
         {
             AbilityOffer chosen;
             if (options.Count == 1)
@@ -74,7 +76,7 @@ namespace FDG.Stages
             OperationApplier.ApplyTokenOperations(operations);
             // Every ability-offering stage runs the executor too; without it an ability whose effect is
             // imperative (a triggered move, a fatigue) would be silently dropped.
-            await OperationExecutor.Execute(operations, new GameOperationServices(gameContext));
+            await OperationExecutor.Execute(operations, new GameOperationServices(gameContext, atDeployment));
 
             return new Outcome(chosen, operations);
         }

@@ -100,6 +100,8 @@ public sealed class RuleValidator
             CheckNoLegacyImpactReduction(rule, entry.HookID, entry.Effect, EFFECT_MEMBER_NAME, violations);
         }
 
+        CheckCannotBeMovedAlsoHoldsTheUnit(rule, violations);
+
         foreach (ActivatedAbility ability in rule.Activated)
         {
             CheckUnitWideSelfEffectGate(rule, ability.TriggerHook, ability.Effect, ability.AvailableWhen,
@@ -169,6 +171,27 @@ public sealed class RuleValidator
             "a rule that repositions or re-activates the WHOLE bearer unit must gate on " +
             "MostModelsHaveThisRule - RAW the unit gets the ability only if most of its models have it, and " +
             "per-model dispatch would otherwise let one joined hero's copy move or reactivate the entire unit"));
+    }
+
+    // #477 — Effect.CannotBeMoved answers only "may anything move this unit" (forced moves, pile-in, consolidation,
+    // repositions); the unit's OWN Advance / Rush / Charge / Teleport / Embark are closed by RestrictActions, which
+    // ChooseActionStage reads. A rule authoring the first without the second would refuse every forced move yet still
+    // let the unit walk - "may not move" half-done. So new data must pair it with a RestrictActions that allows no
+    // moving action (Immobile: [Hold]). Authoring-only, like the checks around it.
+    private static void CheckCannotBeMovedAlsoHoldsTheUnit(SpecialRuleDefinition rule, List<RuleViolation> violations)
+    {
+        HookEntry? cannotBeMoved = rule.Passive.FirstOrDefault(entry => entry.Effect is Effect.CannotBeMoved);
+        if (cannotBeMoved == null) return;
+
+        bool holdsTheUnit = rule.Passive.Any(entry => entry.HookID == EHookID.Activation_OnActionChoice
+            && entry.Effect is Effect.RestrictActions restrict
+            && !restrict.Allowed.Any(action => action is EActionType.Advance or EActionType.Rush or EActionType.Charge));
+        if (holdsTheUnit) return;
+
+        violations.Add(new RuleViolation(rule.Name, cannotBeMoved.HookID, EFFECT_MEMBER_NAME, MissingCapability: null,
+            "'cannotBeMoved' stops forced moves only - pair it with a 'restrictActions' entry at " +
+            "Activation_OnActionChoice that allows no Advance, Rush or Charge (Immobile: [Hold]), or the unit can " +
+            "still move itself"));
     }
 
     // #428 — the legacy "allModelsHaveThisRule" kind loads (old army files embed it, and it means

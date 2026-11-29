@@ -129,7 +129,7 @@ namespace FDG.Stages
             // list's Boost) widens the same move rather than raising a second prompt.
             if (repositions.Any(op => op.AsMove))
             {
-                return OfferMove(gameContext, unit, inches);
+                return OfferMove(gameContext, unit, inches, atDeployment);
             }
 
             RuleOperation.RepositionModels? clause = repositions
@@ -147,13 +147,55 @@ namespace FDG.Stages
         /// the Dangerous terrain test all apply, and declining (Cancel, or a zero move) leaves the unit where it is.
         /// A no-op when the distance is not positive or nothing is alive.
         /// </summary>
-        public static async Task OfferMove(IGameContext gameContext, UnitData unit, float maxInches)
+        public static async Task OfferMove(IGameContext gameContext, UnitData unit, float maxInches,
+            bool atDeployment = false)
         {
             if (maxInches <= 0f || !unit.ModelBindings.Any(binding => binding.GetValue().GetIsAlive())) return;
 
             gameContext.Log($"{unit.Name} may move up to {maxInches:0.##}\".");
-            await new GameOperationServices(gameContext).MoveUnit(unit, maxInches, isOptional: true);
+            await new GameOperationServices(gameContext, atDeployment).MoveUnit(unit, maxInches, isOptional: true);
         }
+
+        /// <summary>
+        /// #477: whether <paramref name="ability"/>'s only consequence is moving or re-placing its own bearer - the
+        /// activation-time reposition family (<see cref="Effect.RepositionAtActivation"/>), the deploy-time one
+        /// (<see cref="Effect.RepositionOnDeploy"/>) and a self-targeted <see cref="Effect.TriggeredMove"/>. The
+        /// offering stages ask <see cref="Rules.Dispatch.CapabilityRuleQueries.MovementForbiddenBy"/> first and do
+        /// not offer (or charge for) such an ability to a unit that may not be moved.
+        /// </summary>
+        public static bool OnlyMovesTheBearer(ActivatedAbility ability) => IsBearerMove(ability);
+
+        /// <summary>
+        /// #477: <paramref name="offers"/> without the ones <see cref="OnlyMovesTheBearer"/> names, when
+        /// <paramref name="unit"/> may not be moved (OPR 3.6.1 Immobile) - so the stage neither asks "Use X?" nor
+        /// spends X's cost for a move the engine would then refuse. Each dropped rule gets one Debug line (an ability
+        /// the unit can never use is not news in the player log). The capability is only asked when some offer is a
+        /// bearer move, so the common activation pays nothing.
+        /// </summary>
+        public static List<Rules.Dispatch.AbilityOffer> WithoutRefusedMoves(IGameContext gameContext, IUnit unit,
+            IEnumerable<Rules.Dispatch.AbilityOffer> offers)
+        {
+            List<Rules.Dispatch.AbilityOffer> all = offers.ToList();
+            if (!all.Any(offer => OnlyMovesTheBearer(offer.Ability))) return all;
+
+            string? forbiddenBy = Rules.Dispatch.CapabilityRuleQueries.MovementForbiddenBy(unit, gameContext.RuleEvaluator);
+            if (forbiddenBy == null) return all;
+
+            foreach (string ruleName in all.Where(offer => OnlyMovesTheBearer(offer.Ability))
+                         .Select(offer => offer.RuleName).Distinct())
+            {
+                gameContext.LogDebug($"{unit.Name} is {forbiddenBy} (may not move or be moved) - {ruleName} is not offered.");
+            }
+            return all.Where(offer => !OnlyMovesTheBearer(offer.Ability)).ToList();
+        }
+
+        private static bool IsBearerMove(ActivatedAbility ability) => ability.Effect switch
+        {
+            Effect.RepositionAtActivation => true,
+            Effect.RepositionOnDeploy => true,
+            Effect.TriggeredMove => ability.TargetSelector.TargetAffinity == Rules.Foundation.ETargetAffinity.Self,
+            _ => false,
+        };
 
         /// <summary>
         /// Whether <paramref name="effect"/> resolves into a placement offered through <see cref="Offer"/>,

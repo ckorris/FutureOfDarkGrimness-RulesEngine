@@ -4,6 +4,7 @@ using FDG.Players;
 using FDG.Presentation;
 using FDG.Rules.Definitions;
 using FDG.Rules.Dispatch;
+using FDG.Rules.Dispatch.Contexts;
 using FDG.Rules.Foundation;
 using FDG.Stages;
 using FDG.StageResolution;
@@ -131,6 +132,38 @@ namespace FDG.Tests
             Assert.That(_log.Lines, Does.Contain("Drop Pod is Immobile (may not move or be moved) - it is not moved."));
         }
 
+        [Test]
+        public async Task APlainUnitsOwnTriggeredMove_StillMoves()
+        {
+            // The control for the case above.
+            var requester = new PushRequester(dx: 2f);
+            DataBinding<UnitData> unit = MakeUnit(_victim, 10f);
+            var ctx = new TriggeredMoveTestContext(_store, requester, textOutput: _log);
+
+            await OperationExecutor.Execute(new List<RuleOperation>
+            {
+                new RuleOperation.InvokeTriggeredMove(unit.GetValue(), 3f, IsOptional: true),
+            }, new GameOperationServices(ctx));
+
+            Assert.That(requester.MovesAsked, Is.EqualTo(1));
+            Assert.That(X(unit), Is.EqualTo(12f).Within(0.001f));
+        }
+
+        [Test]
+        public async Task MindControl_OnAMultiModelImmobileUnit_MovesNoModel()
+        {
+            var requester = new PushRequester(dx: 3f);
+            DataBinding<UnitData> battery = MakeUnit(_victim, 10f, CoreRuleCatalog.Immobile, name: "Gun Battery",
+                models: 3);
+
+            await FailTestThen(requester, MakeUnit(_owner, 0f), battery, MindControlMove());
+
+            Assert.That(requester.MovesAsked, Is.EqualTo(0));
+            Assert.That(battery.GetValue().ModelBindings.Select(m => m.GetValue().Position.x),
+                Is.EqualTo(new[] { 10f, 10f, 10f }), "no model of the unit moves");
+            Assert.That(_log.Lines, Does.Contain("Gun Battery is Immobile (may not move or be moved) - it is not moved."));
+        }
+
         // --- activation-time repositions -------------------------------------------------------------------------
 
         [TestCase(true, TestName = "ActivationMove_TheThreeSixMoveShape_IsRefused")]
@@ -219,6 +252,192 @@ namespace FDG.Tests
             Assert.That(requester.Consolidation, Is.Not.Null, "and is offered the wipeout consolidation");
         }
 
+        // A three-model Immobile charge target in a coherent line, its third model out of strike range: nothing piles
+        // in, so only the two models already within 3" strike back (2 wounds on the Tough(6) charger); the plain
+        // control piles the far model in and it strikes too. Every die a 4; the halberds' AP(3) wounds on every hit.
+        [Test]
+        public async Task AMultiModelImmobileDefender_OnlyItsInRangeModelsStrike_AndNoneMove()
+        {
+            var (ctx, _, charger, defender) = BuildMelee(defenderRule: CoreRuleCatalog.Immobile, defenderPositions:
+                FarSpread, chargerTough: 6);
+            List<(float x, float z)> before = Footprint(defender);
+
+            await RunMelee(ctx, charger);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(Footprint(defender), Is.EqualTo(before), "no defender model moved");
+                Assert.That(charger.GetValue().ModelBindings[0].GetValue().WoundsDealt, Is.EqualTo(2),
+                    "only the two in-range models struck back");
+                Assert.That(_log.Lines, Does.Contain("Bastion is Immobile (may not move or be moved) - it does not pile in."));
+            });
+        }
+
+        [Test]
+        public async Task AMultiModelPlainDefender_PilesItsFarModelsIn_AndTheyStrike()
+        {
+            var (ctx, _, charger, defender) = BuildMelee(defenderRule: null, defenderPositions: FarSpread,
+                chargerTough: 6);
+            List<(float x, float z)> before = Footprint(defender);
+
+            await RunMelee(ctx, charger);
+
+            Assert.That(Footprint(defender), Is.Not.EqualTo(before), "the control piles in");
+            Assert.That(charger.GetValue().ModelBindings[0].GetValue().WoundsDealt, Is.EqualTo(3),
+                "and the piled-in model strikes too");
+        }
+
+        // r = 0.75 bases in a line from the charger at (20, 20): 0.5" and 2.1" edge gaps (inside 3") and 3.7" (outside
+        // 3", inside a 3" pile-in), 0.1" apart so the unit is coherent.
+        private static readonly Position[] FarSpread =
+        {
+            new Position(22f, 20f), new Position(23.6f, 20f), new Position(25.2f, 20f),
+        };
+
+        private static List<(float x, float z)> Footprint(DataBinding<UnitData> unit) =>
+            unit.GetValue().Models.Select(m => (m.Position.x, m.Position.z)).ToList();
+
+        // --- activation start / end through the real stages, with Wolfborn- and Dash-shaped rules ---------------
+
+        // Wolfborn 3.6: "When this unit is activated, you may move all models with this rule in it by up to D3"."
+        private static SpecialRuleDefinition WolfbornShape() => new("Wolfborn",
+            new[]
+            {
+                new HookEntry(EHookID.Activation_OnActivationStart, new Condition.MostModelsHaveThisRule(),
+                    new Effect.RepositionAtActivation(new DiceExpression.D3(), 0, Move: true), ELifetime.ThisActivation),
+            },
+            System.Array.Empty<ActivatedAbility>());
+
+        // A "you may" activation-start move ability (the Speed Feat shape, once per game).
+        private static SpecialRuleDefinition SprintShape() => new("Sprint",
+            System.Array.Empty<HookEntry>(),
+            new[]
+            {
+                new ActivatedAbility(EHookID.Activation_OnActivationStart, new Cost.OncePerGame(),
+                    new TargetSelector(0f, 1, 1, ETargetAffinity.Self, RequireLineOfSight: false),
+                    new Effect.TriggeredMove(3f, IsOptional: true), new Condition.Always(), Label: "Sprint"),
+            });
+
+        // Dash 3.6: "Once per round, at the end of this unit's activation, you may move ... by up to D3+1"."
+        private static SpecialRuleDefinition DashShape() => new("Dash",
+            System.Array.Empty<HookEntry>(),
+            new[]
+            {
+                new ActivatedAbility(EHookID.Activation_OnEndOfActivation, new Cost.OncePerRound(),
+                    new TargetSelector(0f, 1, 1, ETargetAffinity.Self, RequireLineOfSight: false),
+                    new Effect.RepositionAtActivation(new DiceExpression.D3(), PlusInches: 1, Move: true),
+                    new Condition.MostModelsHaveThisRule(), Label: "Dash"),
+            });
+
+        [Test]
+        public async Task WolfDropPod_TakesNoActivationStartMove_RollsNoDie_AndKeepsItsBackOut()
+        {
+            var requester = new PushRequester(dx: 1f) { ThrowOnYesNo = true };
+            var dice = new CountingDiceRoller(2);
+            DataBinding<UnitData> pod = MakeUnit(_victim, 10f, CoreRuleCatalog.Immobile, name: "Wolf Drop Pod");
+            Attach(pod, WolfbornShape());
+
+            UnitActionContext activation = await RunActivationStart(pod, requester, dice);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(requester.MovesAsked + requester.PlacementsAsked, Is.EqualTo(0), "no move is offered");
+                Assert.That(dice.Rolls, Is.EqualTo(0), "the D3 is not rolled");
+                Assert.That(activation.IrreversibleActionTaken, Is.False, "nothing happened, so Back still works");
+                Assert.That(_log.Lines.Any(line => line.Contains("may not move or be moved")), Is.False,
+                    "a passive the unit can never use is not logged (D19)");
+            });
+        }
+
+        [Test]
+        public async Task APlainWolfbornUnit_StillGetsItsActivationStartMove()
+        {
+            var requester = new PushRequester(dx: 1f);
+            var dice = new CountingDiceRoller(2);
+            DataBinding<UnitData> pack = MakeUnit(_victim, 10f, WolfbornShape(), name: "Pack");
+
+            await RunActivationStart(pack, requester, dice);
+
+            Assert.That(dice.Rolls, Is.EqualTo(1));
+            Assert.That(requester.MovesAsked, Is.EqualTo(1));
+            Assert.That(X(pack), Is.EqualTo(11f).Within(0.001f));
+        }
+
+        [Test]
+        public async Task AnActivationStartMoveAbility_IsNotOffered_ToAnImmobileUnit_AndKeepsItsCost()
+        {
+            var requester = new PushRequester(dx: 1f) { ThrowOnYesNo = true };
+            DataBinding<UnitData> pod = MakeUnit(_victim, 10f, CoreRuleCatalog.Immobile, name: "Drop Pod");
+            Attach(pod, SprintShape());
+
+            await RunActivationStart(pod, requester, new FixedDiceRoller(2));
+
+            Assert.That(requester.YesNosAsked, Is.EqualTo(0), "no \"Use Sprint on Drop Pod?\"");
+            Assert.That(requester.MovesAsked, Is.EqualTo(0));
+            var evaluator = new RuleEvaluator(new FixedDiceRoller(2));
+            Assert.That(evaluator.GatherOffers(new ActivationStartContext(pod.GetValue())).Select(o => o.RuleName),
+                Does.Contain("Sprint"), "the once-per-game cost was not spent");
+        }
+
+        [Test]
+        public async Task AnActivationStartMoveAbility_IsStillOffered_ToAPlainUnit()
+        {
+            var requester = new PushRequester(dx: 1f);
+            DataBinding<UnitData> unit = MakeUnit(_victim, 10f, SprintShape(), name: "Runners");
+
+            await RunActivationStart(unit, requester, new FixedDiceRoller(2));
+
+            Assert.That(requester.YesNosAsked, Is.EqualTo(1));
+            Assert.That(requester.MovesAsked, Is.EqualTo(1));
+        }
+
+        [Test]
+        public async Task Dash_IsNotResolved_ForAnImmobileUnit_SoItsRoundIsNotSpent()
+        {
+            var requester = new PushRequester(dx: 1f) { ThrowOnYesNo = true };
+            DataBinding<UnitData> pod = MakeUnit(_victim, 10f, CoreRuleCatalog.Immobile, name: "Drop Pod");
+            Attach(pod, DashShape());
+
+            await RunEndOfActivation(pod, requester);
+
+            Assert.That(requester.MovesAsked, Is.EqualTo(0));
+            Assert.That(_log.Lines.Any(line => line.Contains("Dash applies")), Is.False, "nothing was resolved");
+            var evaluator = new RuleEvaluator(new FixedDiceRoller(2));
+            Assert.That(evaluator.GatherOffers(new ActivationEndContext(pod.GetValue())).Select(o => o.RuleName),
+                Does.Contain("Dash"), "the once-per-round cost was not spent");
+        }
+
+        [Test]
+        public async Task Dash_IsStillResolved_ForAPlainUnit()
+        {
+            var requester = new PushRequester(dx: 1f);
+            DataBinding<UnitData> unit = MakeUnit(_victim, 10f, DashShape(), name: "Runners");
+
+            await RunEndOfActivation(unit, requester);
+
+            Assert.That(requester.MovesAsked, Is.EqualTo(1));
+            Assert.That(_log.Lines, Does.Contain("Runners: Dash applies."));
+        }
+
+        // --- the validator: the op alone would leave the unit free to walk -----------------------------------
+
+        [Test]
+        public void TheValidator_RejectsCannotBeMoved_WithoutAHoldRestriction()
+        {
+            var halfImmobile = new SpecialRuleDefinition("Half-Immobile",
+                new[]
+                {
+                    new HookEntry(EHookID.Lifecycle_OnCapabilityQuery, new Condition.Always(),
+                        new Effect.CannotBeMoved(), ELifetime.UntilEndOfGame),
+                },
+                System.Array.Empty<ActivatedAbility>());
+            var validator = new RuleValidator();
+
+            Assert.That(validator.ValidateAuthoring(halfImmobile).Select(v => v.Describe()),
+                Has.One.Contains("'cannotBeMoved' stops forced moves only"));
+            Assert.That(validator.ValidateAuthoring(CoreRuleCatalog.Immobile), Is.Empty, "Immobile pairs it with [Hold]");
+        }
+
         // --- the AI does not value a forced move it cannot make -------------------------------------------------
 
         [Test]
@@ -260,19 +479,49 @@ namespace FDG.Tests
             unit.GetValue().ModelBindings[0].GetValue().PositionBinding.GetValue().x;
 
         private DataBinding<UnitData> MakeUnit(PlayerID player, float x, SpecialRuleDefinition? rule = null,
-            string name = "Test Unit")
+            string name = "Test Unit", int models = 1)
         {
-            var model = new ModelData(0.5f, new List<Weapon>(), new Position(x, 10f), _store);
-            var unit = new UnitData(player, name, quality: 4, defense: 4,
-                modelBindings: new List<DataBinding<ModelData>> { _store.GetDataBinding<ModelData>(_store.Create(model)) });
+            var modelBindings = new List<DataBinding<ModelData>>();
+            for (int i = 0; i < models; i++)
+            {
+                var model = new ModelData(0.5f, new List<Weapon>(), new Position(x, 10f + i * 1.2f), _store);
+                modelBindings.Add(_store.GetDataBinding<ModelData>(_store.Create(model)));
+            }
+            var unit = new UnitData(player, name, quality: 4, defense: 4, modelBindings: modelBindings);
             DataBinding<UnitData> binding = _store.GetDataBinding<UnitData>(_store.Create(unit));
             if (rule != null) binding.GetValue().AttachRuleDefinition(new ResolvedRule(rule.Name, rule));
             _store.Create(new ArmyData(player, new List<DataBinding<UnitData>> { binding }));
             return binding;
         }
 
+        private static void Attach(DataBinding<UnitData> unit, SpecialRuleDefinition rule) =>
+            unit.GetValue().AttachRuleDefinition(new ResolvedRule(rule.Name, rule));
+
+        private async Task<UnitActionContext> RunActivationStart(DataBinding<UnitData> unit, IPlayerRequestByID requester,
+            IDiceRoller dice)
+        {
+            var ctx = new TriggeredMoveTestContext(_store, requester, dice, textOutput: _log);
+            var activation = new UnitActionContext(ctx, unit);
+            activation.Reset(unit);
+            var stage = new ActivationStartStage(ctx, new NoOpLayer<IUnitActionContext>());
+            stage.OnFinished.Bind("done");
+            await stage.Enter(activation);
+            return activation;
+        }
+
+        private async Task RunEndOfActivation(DataBinding<UnitData> unit, IPlayerRequestByID requester)
+        {
+            var ctx = new TriggeredMoveTestContext(_store, requester, new FixedDiceRoller(2), textOutput: _log);
+            var turn = new SingleTurnContext(ctx, unit.GetValue().PlayerID, new List<DataBinding<UnitData>> { unit });
+            turn.ChooseUnitToActivate(unit);
+            var stage = new ReconcileEndOfActivationStage(ctx, new NoOpLayer<ISingleTurnContext>());
+            stage.OnFinished.Bind("done");
+            await stage.Enter(turn);
+        }
+
         private (WoundTestContext ctx, MeleeRequester requester, DataBinding<UnitData> charger,
-            DataBinding<UnitData> defender) BuildMelee(SpecialRuleDefinition? defenderRule)
+            DataBinding<UnitData> defender) BuildMelee(SpecialRuleDefinition? defenderRule,
+            Position[]? defenderPositions = null, int chargerTough = 1)
         {
             var requester = new MeleeRequester();
             var ctx = new WoundTestContext(_store, requester, new FixedFaceDiceRoller(4), textOutput: _log);
@@ -284,10 +533,12 @@ namespace FDG.Tests
 
             DataBinding<UnitData> charger = MakeMeleeUnit(chargerPlayer, "Charger", defense: 4,
                 new Weapon("Blade", rangeInches: 0f, attacks: 1, armorPenetration: 0), new Position(20f, 20f));
+            if (chargerTough > 1) charger.GetValue().ModelBindings[0].GetValue().SetMaxWounds(chargerTough);
             // Bases r = 0.75 with centres 2" apart: 0.5" edge to edge - inside strike range, short of base contact, so
             // a pile-in would visibly move it.
             DataBinding<UnitData> defender = MakeMeleeUnit(defenderPlayer, "Bastion", defense: 2,
-                new Weapon("Halberd", rangeInches: 0f, attacks: 1, armorPenetration: 3), new Position(22f, 20f));
+                new Weapon("Halberd", rangeInches: 0f, attacks: 1, armorPenetration: 3),
+                defenderPositions ?? new[] { new Position(22f, 20f) });
             if (defenderRule != null)
             {
                 defender.GetValue().AttachRuleDefinition(new ResolvedRule(defenderRule.Name, defenderRule));
@@ -307,13 +558,28 @@ namespace FDG.Tests
         }
 
         private DataBinding<UnitData> MakeMeleeUnit(PlayerID player, string name, int defense, Weapon weapon,
-            Position position)
+            params Position[] positions)
         {
-            var model = new ModelData(baseRadiusInches: 0.75f, weapons: new List<Weapon> { weapon },
-                initialPosition: position, gameDataStore: _store);
-            var unit = new UnitData(player, name, quality: 4, defense: defense,
-                new List<DataBinding<ModelData>> { _store.GetDataBinding<ModelData>(_store.Create(model)) });
+            var models = positions.Select(position => _store.GetDataBinding<ModelData>(_store.Create(
+                new ModelData(baseRadiusInches: 0.75f, weapons: new List<Weapon> { weapon },
+                    initialPosition: position, gameDataStore: _store)))).ToList();
+            var unit = new UnitData(player, name, quality: 4, defense: defense, models);
             return _store.GetDataBinding<UnitData>(_store.Create(unit));
+        }
+
+        // Counts every roll, so a test can say "no die was rolled".
+        private sealed class CountingDiceRoller : IDiceRoller
+        {
+            private readonly FixedDiceRoller _inner;
+            public int Rolls;
+
+            public CountingDiceRoller(int value) => _inner = new FixedDiceRoller(value);
+
+            public IDiceResults Roll(int sideCount, float rollCount)
+            {
+                Rolls++;
+                return _inner.Roll(sideCount, rollCount);
+            }
         }
 
         private sealed class CapturingLog : ITextOutput
@@ -331,6 +597,8 @@ namespace FDG.Tests
             private readonly float _dx;
             public int MovesAsked;
             public int PlacementsAsked;
+            public int YesNosAsked;
+            public bool ThrowOnYesNo;
 
             public PushRequester(float dx) => _dx = dx;
 
@@ -352,6 +620,10 @@ namespace FDG.Tests
                     case PlaceObjectsRequest<ModelData> place:
                         PlacementsAsked++;
                         return Task.FromResult((TReply)(object)new Cancelled<List<PlacedObjectEntry<ModelData>>>());
+                    case YesNoRequest:
+                        YesNosAsked++;
+                        if (ThrowOnYesNo) throw new System.InvalidOperationException("A Yes/No was asked.");
+                        return Task.FromResult((TReply)(object)true);
                     default:
                         throw new System.InvalidOperationException("Unexpected request: " + request.GetType());
                 }

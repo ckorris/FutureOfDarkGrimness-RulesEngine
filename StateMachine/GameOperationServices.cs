@@ -21,9 +21,15 @@ namespace FDG.Stages
 
         private readonly IGameContext _gameContext;
 
-        public GameOperationServices(IGameContext gameContext)
+        // #477 follow-up: true while a unit is being deployed. A deploy-time reposition (Vanguard-shaped, whether
+        // authored as a placement or as a triggered move) is part of placing the unit, so the Immobile refusal in
+        // MoveUnit does not apply (owner ruling, plan D5). Only DeployUnitStage sets it.
+        private readonly bool _atDeployment;
+
+        public GameOperationServices(IGameContext gameContext, bool atDeployment = false)
         {
             _gameContext = gameContext;
+            _atDeployment = atDeployment;
         }
 
         public async Task MoveUnit(IUnit unit, float maxInches, bool isOptional, PlayerID? controller = null)
@@ -33,7 +39,9 @@ namespace FDG.Stages
             // Hit & Run / Guerrilla, the activation-start move family) - so one check refuses them all, and the log
             // says why rather than the move silently doing nothing. No request is raised, so the controller is never
             // asked for a path it could not commit.
-            string? forbiddenBy = Rules.Dispatch.CapabilityRuleQueries.MovementForbiddenBy(unit, _gameContext.RuleEvaluator);
+            string? forbiddenBy = _atDeployment
+                ? null
+                : Rules.Dispatch.CapabilityRuleQueries.MovementForbiddenBy(unit, _gameContext.RuleEvaluator);
             if (forbiddenBy != null)
             {
                 _gameContext.Log(Rules.Dispatch.CapabilityRuleQueries.DescribeRefusedMove(unit, forbiddenBy, "it is not moved"));

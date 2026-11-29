@@ -113,6 +113,28 @@ namespace FDG.Tests
             Assert.That(routedToEmbark, Is.True, "choosing Embark routes to EmbarkStage.");
         }
 
+        // #477 follow-up: boarding is the end of a move action ("units may enter ... by using any move action"), so a
+        // unit held to Hold (Immobile: "May not move or be moved, and may only use Hold actions") is not offered
+        // Embark even in contact - not even greyed. (Before #477 it was offered; the test above is the control.)
+        [Test]
+        public async Task ChooseAction_AnImmobileUnitInContact_IsNotOfferedEmbark()
+        {
+            var requester = new RecordingActionRequester(ChooseActionStage.PASS_CHOICE_NAME);
+            var ctx = new TriggeredMoveTestContext(_store, requester);
+            MakeTransport("Rhino", capacity: 6, x: 11.5f, z: 10f);
+            DataBinding<UnitData> squad = MakeSquad("Grunts", modelCount: 2, x: 10f, z: 10f);
+            squad.GetValue().AttachRuleDefinition(new ResolvedRule("Immobile", CoreRuleCatalog.Immobile));
+
+            var stage = new ChooseActionStage(ctx, new NoOpLayer<IUnitActionContext>());
+            stage.ToEmbark.Bind("ToEmbark");
+            stage.ToReconcileEndOfActivation.Bind("end");
+            await stage.Enter(NewActivation(ctx, squad));
+
+            Assert.That(requester.OfferedOptions, Does.Not.Contain(CoreRuleCatalog.EmbarkRuleName));
+            Assert.That(requester.OfferedInvalidOptions.Select(o => o.Option),
+                Does.Not.Contain(CoreRuleCatalog.EmbarkRuleName));
+        }
+
         // #097: a transport the unit could walk to is NOT silently absent from the menu — it is listed
         // greyed with the reason, so the player learns that moving up produces the option.
         [Test]

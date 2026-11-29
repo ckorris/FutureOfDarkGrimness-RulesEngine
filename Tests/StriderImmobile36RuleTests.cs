@@ -25,7 +25,7 @@ namespace FDG.Tests
         public void SetUp() => _store = GameDataStore.GameDataStoreBuilder.GetDefault();
 
         [Test]
-        public void TheDescriptions_AreTheCore360Wording()
+        public void TheDescriptions_AreTheCoreWording_Strider360_Immobile361()
         {
             Assert.That(CoreRuleCatalog.Strider.Description, Is.EqualTo("May ignore the effects of Difficult terrain."));
             // #477: OPR 3.6.1 added "May not move or be moved" in front of the 3.6.0 sentence.

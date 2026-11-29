@@ -357,6 +357,36 @@ namespace FDG.Tests
                 "the round's budget is kept - being refused is not moving");
         }
 
+        // #477 follow-up: OPR 3.6.1 Immobile "May not move or be moved" - an Immobile unit with Harassing is not
+        // offered its post-combat move (Debug-logged only, like the Shaken gate above), and keeps the round's budget.
+        [Test]
+        public async Task PostCombatMove_ImmobileUnit_NotOffered()
+        {
+            var requester = new CannedMovePathRequester(dx: 2f, dz: 0f);
+            var log = new LineLog();
+            var ctx = new TriggeredMoveTestContext(_store, requester, textOutput: log);
+            DataBinding<UnitData> unit = MakeUnit(new Position(0f, 0f));
+            unit.GetValue().AttachRuleDefinition(new ResolvedRule("Harassing", CoreRuleCatalog.Harassing));
+            unit.GetValue().AttachRuleDefinition(new ResolvedRule("Immobile", CoreRuleCatalog.Immobile));
+            IUnit u = unit.GetValue();
+
+            bool moved = await PostCombatMoveGate.OfferIfAvailable(ctx, u, ctx.RuleEvaluator.EvaluateAll(
+                new PostShootActionContext(u), RuleParticipant.Actor(u)));
+
+            Assert.That(moved, Is.False);
+            Assert.That(requester.Captured, Is.Null, "no movement request reaches an Immobile unit");
+            AssertModelAt(unit, 0, 0f, 0f);
+            Assert.That(u.Tokens.HasToken(TokenType.PostCombatMoveUsed), Is.False, "the budget is kept");
+            Assert.That(log.Lines, Is.Empty, "not offered rather than refused: nothing in the player log");
+        }
+
+        private sealed class LineLog : ITextOutput
+        {
+            public List<string> Lines { get; } = new();
+            public void Log(string message, TextColor? color = null) => Lines.Add(message);
+            public void LogDebug(string message, TextColor? color = null) { }
+        }
+
         // #391: the CHARGER gets the post-melee move too ("after being in melee" is role-neutral;
         // pre-#391 only the charged unit was offered it). Driven through the real PostMeleeStage.
         [Test]

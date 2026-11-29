@@ -103,8 +103,11 @@ namespace FDG.Stages
         private async Task OfferEndOfActivationAbilities(DataBinding<UnitData> bearer)
         {
             UnitData unit = bearer.GetValue();
+            // #477: an ability that only moves the bearer is not offered (nor charged for) when the unit may not be
+            // moved (OPR 3.6.1 Immobile) - resolving it first spent its cost and logged "X applies." for a refused move.
             foreach (IReadOnlyList<AbilityOffer> ruleOffers in AbilityEffectChoice.GroupByRule(
-                         GameContext.RuleEvaluator.GatherOffers(new ActivationEndContext(unit))))
+                         RepositionPlacement.WithoutRefusedMoves(GameContext, unit,
+                             GameContext.RuleEvaluator.GatherOffers(new ActivationEndContext(unit)))))
             {
                 // #197 P19: a targeted ability resolves against a unit the player picks, and is skipped
                 // entirely when nothing is eligible - offering "activate another unit" with no other unit

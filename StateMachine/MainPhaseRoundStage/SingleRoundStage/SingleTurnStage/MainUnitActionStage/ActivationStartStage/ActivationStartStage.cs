@@ -80,9 +80,12 @@ namespace FDG.Stages
 
             // Grouped by rule and kept in declaration order, so "pick one effect" means one pick per rule and
             // the option indices line up with the rule's authored ability list.
+            // #477: an ability that only moves the bearer is not offered (nor charged for) when the unit may not be
+            // moved (OPR 3.6.1 Immobile) - asking "Use X?" and then refusing the move would spend X for nothing.
             foreach (IReadOnlyList<AbilityOffer> ruleOffers in AbilityEffectChoice.GroupByRule(
-                         GameContext.RuleEvaluator.GatherOffers(new ActivationStartContext(unit))
-                             .Where(offer => offer.Ability.Effect is not Effect.DealPooledHits)))
+                         RepositionPlacement.WithoutRefusedMoves(GameContext, unit,
+                             GameContext.RuleEvaluator.GatherOffers(new ActivationStartContext(unit))
+                                 .Where(offer => offer.Ability.Effect is not Effect.DealPooledHits))))
             {
                 // A rule offering exactly ONE ability at this hook is a "you MAY use" rule (Speed Feat's
                 // once-per-game boost): offer it with a Yes/No, don't force it - declining saves it for a
@@ -161,8 +164,14 @@ namespace FDG.Stages
         /// </summary>
         private async Task ResolvePassiveEntries(IUnitActionContext context, IUnit unit)
         {
+            // #477: a unit that may not be moved (OPR 3.6.1 Immobile - the Wolf Drop Pod's Wolfborn) does not take the
+            // passive activation-start move: the context says so and Effect.RepositionAtActivation emits nothing, so no
+            // die is rolled, the activation keeps its back-out, and nothing is logged (a passive the unit can never use
+            // is not news; the rule trace still shows it firing).
+            bool movementForbidden =
+                CapabilityRuleQueries.MovementForbiddenBy(unit, GameContext.RuleEvaluator) != null;
             IReadOnlyList<RuleOperation> operations = GameContext.RuleEvaluator.EvaluateAll(
-                new ActivationStartContext(unit), RuleParticipant.Actor(unit));
+                new ActivationStartContext(unit, movementForbidden), RuleParticipant.Actor(unit));
 
             if (operations.Count == 0) return;
 

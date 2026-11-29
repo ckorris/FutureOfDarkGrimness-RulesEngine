@@ -353,6 +353,16 @@ namespace FDG.Stages
                 {
                     if (context.HasAttacked || outcomes.ContainsKey(offer.RuleName)) continue;
 
+                    // #477: entering a transport is the end of a move action ("units may enter ... by using any move
+                    // action"), so a unit held to Hold alone (Immobile: "May not move or be moved, and may only use
+                    // Hold actions") cannot embark - the Teleport gate below, applied here too. Before #477 an
+                    // Immobile passenger in contact was offered Embark.
+                    bool canMoveToEmbark = allowedActions == null
+                        || allowedActions.Contains(EActionType.Advance)
+                        || allowedActions.Contains(EActionType.Rush)
+                        || allowedActions.Contains(EActionType.Charge);
+                    if (!canMoveToEmbark) continue;
+
                     UnitData self = context.ActivatingUnit.GetValue();
 
                     List<DataBinding<UnitData>> boardable = EmbarkStage.GetEmbarkableTransports(
@@ -445,8 +455,10 @@ namespace FDG.Stages
             // setting HasMoved/HasAttacked (layered), so a used ability drops off via its own once-per-X cost.
             if (!context.HasAttacked && !compelledToAttackNow)
             {
-                IReadOnlyList<AbilityOffer> beforeAttackOffers = GameContext.RuleEvaluator
-                    .GatherOffers(new BeforeAttackActionContext(context.ActivatingUnit.GetValue()));
+                // #477: an ability that only moves the bearer is not offered to a unit that may not be moved.
+                IReadOnlyList<AbilityOffer> beforeAttackOffers = RepositionPlacement.WithoutRefusedMoves(GameContext,
+                    context.ActivatingUnit.GetValue(),
+                    GameContext.RuleEvaluator.GatherOffers(new BeforeAttackActionContext(context.ActivatingUnit.GetValue())));
 
                 foreach (AbilityOffer offer in beforeAttackOffers)
                 {

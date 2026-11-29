@@ -14,6 +14,10 @@ namespace FDG.Tests
     // RollForMoraleStage (the charge distance the losing unit RECEIVED, from the charger's activation-start snapshot).
     //
     // Quality 4 throughout and every die shows 3: the test fails at 4+ and passes only with Hive Bond's +1 (3+).
+    //
+    // #479: LEGACY. These are the 3.6.0 shapes (RangeConditional36Definitions), which OPR 3.6.1 replaced with "as long as
+    // they haven't activated and moved" (NotMoved361RuleIntegrationTests). They stay because every bundled book embeds
+    // them until the #481 re-bake and 3.6.0 .fdgarmy files keep them: the attackedFromOver kind must keep evaluating.
     [TestFixture]
     public class RangeConditionalMoraleRuleIntegrationTests
     {

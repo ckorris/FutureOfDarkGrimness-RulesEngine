@@ -76,11 +76,20 @@ namespace FDG.StageResolution.Requests
         /// </summary>
         public List<DeclaredShot> Declarations { get; }
 
+        /// <summary>
+        /// #479: whether this shot follows a move ACTION this activation - the engine's own <c>AttackerMoved</c>, the
+        /// fact the hit stages read for every "when moving" / Hold gate (Indirect, Artillery's +1, Cumbersome, Slayer).
+        /// The AI used to infer it from the round-scoped <c>MovedThisRound</c> token, which since #479 a free move
+        /// (Bounding at activation start, Harassing) also stamps - so a unit that only took its free move and then held
+        /// would have been priced as moving. False by default (old wire data).
+        /// </summary>
+        public bool AttackerMoved { get; }
+
         [JsonConstructor]
         public ChooseRangedAttackRequest(PlayerID targetPlayerID, TaskID taskID, string taskName,
             DataBinding<UnitData> attackingUnit, List<WeaponOption> weaponOptions, bool allowCancel = true,
             DataBinding<UnitData>? previousTarget = null, bool allowStopShooting = false,
-            bool declareFirst = false, List<DeclaredShot>? declarations = null)
+            bool declareFirst = false, List<DeclaredShot>? declarations = null, bool attackerMoved = false)
         {
             TargetPlayerID = targetPlayerID;
             TaskID = taskID;
@@ -92,12 +101,13 @@ namespace FDG.StageResolution.Requests
             AllowStopShooting = allowStopShooting;
             DeclareFirst = declareFirst;
             Declarations = declarations ?? new List<DeclaredShot>();
+            AttackerMoved = attackerMoved;
         }
 
         public ChooseRangedAttackRequest(PlayerID targetPlayerID, string taskName,
             DataBinding<UnitData> attackingUnit, List<WeaponOption> weaponOptions, bool allowCancel = true,
             DataBinding<UnitData>? previousTarget = null, bool allowStopShooting = false,
-            bool declareFirst = false, List<DeclaredShot>? declarations = null)
+            bool declareFirst = false, List<DeclaredShot>? declarations = null, bool attackerMoved = false)
         {
             TargetPlayerID = targetPlayerID;
             TaskID = new TaskID(Guid.NewGuid());
@@ -109,6 +119,7 @@ namespace FDG.StageResolution.Requests
             AllowStopShooting = allowStopShooting;
             DeclareFirst = declareFirst;
             Declarations = declarations ?? new List<DeclaredShot>();
+            AttackerMoved = attackerMoved;
         }
 
         public Task<CancellableResult<RangedAttackChoice>> Resolve(CancellableResult<RangedAttackChoice> resolution)

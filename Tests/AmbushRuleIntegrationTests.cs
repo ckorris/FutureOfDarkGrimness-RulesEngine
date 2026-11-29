@@ -83,6 +83,8 @@ namespace FDG.Tests
             Assert.That(Rules.Dispatch.ReserveRules.IsInReserve(ambush.GetValue()), Is.False,
                 "arriving clears the reserve state.");
             Assert.That(ambush.GetValue().GetIsOnBattlefield(), Is.True, "it is now in play.");
+            // #479 (plan D4): Ambush arrival (at round start) is placement, so the unit begins the round unmoved.
+            Assert.That(ambush.GetValue().Tokens.HasToken(FDG.Rules.Foundation.TokenType.MovedThisRound), Is.False);
         }
 
         // #477: OPR 3.6.1 Immobile "May not move or be moved" - arriving from Ambush is placement, not movement (plan

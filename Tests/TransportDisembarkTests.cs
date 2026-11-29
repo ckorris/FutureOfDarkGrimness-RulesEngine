@@ -97,6 +97,9 @@ namespace FDG.Tests
             Assert.That(unitCtx.MoveDistance, Is.EqualTo(2f).Within(0.001f),
                 "the drop is 2\" from the transport, and that is the distance the exit spent.");
             Assert.That(finished, Is.True, "loops back to Choose Action.");
+            // #479 (plan D4, owner ruling): disembarking is placement - it spends the move action but does not stamp
+            // the round-scoped MovedThisRound the 3.6.1 "haven't activated and moved" family reads.
+            Assert.That(squad.GetValue().Tokens.HasToken(TokenType.MovedThisRound), Is.False);
         }
 
         // #477 follow-up: OPR 3.6.1 Immobile "May not move or be moved" binds the transport, not its passengers -

@@ -81,20 +81,34 @@ public readonly record struct TokenType(string Id)
     // authored as Condition.TokenPresent over it, so a unit that merely HAS the rule gets nothing.
     public const string COMPELLED_TO_ATTACK_ID = "CompelledToAttack";
 
-    // #197 (3.5 Mobile Artillery, deleted by #436; read since #425 by 3.6 Artillery's and Entrenched's defensive
-    // arms): "as long as they haven't moved during this round, enemy units shooting at them from over 12" away get
-    // -1 to hit rolls". Named for the FACT, not the rule, like the P19 family.
+    // #197 (3.5 Mobile Artillery, deleted by #436), read since #425 by 3.6 Artillery's and Entrenched's defensive arms
+    // ("as long as they haven't moved during this round") and since #479 by the OPR 3.6.1 "haven't activated and moved
+    // during their activation this round" family (Changebound / Guarded / Knightborn / Hive Bond / Darkborn / Versatile
+    // Defense and their siblings, the catalog's Ranged / Melee Shrouding, and the Enhanced complements, which read its
+    // PRESENCE). Named for the FACT, not the rule, like the P19 family.
     //
-    // Round-persistent because none of the existing "did it move" state can answer this question at the
-    // seam that asks it. The hit hook fires during the ENEMY's activation, where UnitActionContext.HasMoved
-    // is per-activation and about the ACTING unit, and Condition.AfterMoving reads the attacker, not the
-    // bearer. So the fact is stamped on the unit itself and read as Not(TokenPresent(...)).
+    // Round-persistent because none of the existing "did it move" state can answer this question at the seam that asks
+    // it. The hit hook fires during the ENEMY's activation, where UnitActionContext.HasMoved is per-activation and about
+    // the ACTING unit, and Condition.AfterMoving reads the attacker, not the bearer. So the fact is stamped on the unit
+    // itself and read as Not(TokenPresent(...)) - a plain token read, so the #459 assumed-token overlay, TokenReadership
+    // and the Combat Calculator's "Defender moved this round" tick see every reader with no new condition type.
     //
-    // Stamped at the one seam where a declared move has actually resolved (MovementStage's reconcile, next
-    // to RegisterMoveFinished, which a backed-out move never reaches). Deliberately NOT stamped by a
-    // Charge: charging requires the unit to already BE within melee range, so a charge is never itself a
-    // move - whatever brought it into range was, and that stamped this. A unit that starts its activation
-    // in contact and charges without moving has genuinely not moved, and keeps the bonus.
+    // WHO STAMPS IT (FDG.Stages.MovedThisRoundStamp is the one writer; a move of more than 0.0001" only, #333):
+    //  - the unit's declared move: MovementStage's reconcile (Advance, Rush, and the move a Charge is made of - this
+    //    engine's charge is the activation's move followed by the melee attack, so a unit that charges from base
+    //    contact without moving genuinely has not moved), never a backed-out move;
+    //  - a Teleport (TeleportStage, #471);
+    //  - #479, owner amendment to plan D4 ("I'd make free extra moves also count as moving"): the unit's OWN free moves -
+    //    the activation-start / end-of-activation reposition fold (Bounding, Dash, Nimble, Wolfborn, Rapid Blink,
+    //    Wave-Step; move or placement shape) and its own triggered moves (Harassing / Hit & Run / Guerrilla, a
+    //    self-targeted move ability). "Own" is structural: the moving unit is the rule's bearer.
+    // WHO DOES NOT: a move an ENEMY forces (Mind Control, Deep Hypnosis, Seductive Invocation - the bearer is the
+    // caster), defender pile-in, consolidation and the charger's 1" disengage, disembarking, embarking, Ambush arrival,
+    // reinforcements, spawning, spillout, deployment and the deploy-time reposition (Scout / Vanguard): before round 1
+    // nothing stamps, so the token can never be carried into the first round.
+    //
+    // RoundEnd clear (swept by ReconcileObjectivesStage after the round-end rules), so a unit that has not yet activated
+    // this round carries none.
     public const string MOVED_THIS_ROUND_ID = "MovedThisRound";
 
     // #197 P12 Regenerative Strength: "place one marker on this model when it ignores a wound; when in

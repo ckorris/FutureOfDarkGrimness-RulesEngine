@@ -108,12 +108,13 @@ public static class TokenDefinitionCatalog
                 ETokenProminence.Invisible, DefaultClearTrigger: new TokenClearTrigger.RoundEnd(),
                 Description: "Has already activated this round."),
 
-            // #197 MovedThisRound (3.6 Artillery / Entrenched; 3.5 Mobile Artillery). VisibleOnlyWhenRead (#308): the movement stage stamps this on EVERY
-            // unit that moves, so shown unconditionally it was a chip on most of the table that meant
-            // nothing on any of them. It is still the only visible explanation for why an artillery piece
-            // is suddenly easier to shoot this round - so it stays Normal for a bearer that actually
-            // carries a rule testing it, and disappears for everyone else. RoundEnd - the rule's window
-            // is the round.
+            // #197 MovedThisRound (3.6 Artillery / Entrenched; since #479 the 3.6.1 "haven't activated and moved"
+            // family and their Enhanced complements; who stamps it: the note on TokenType.MOVED_THIS_ROUND_ID).
+            // VisibleOnlyWhenRead (#308): every unit that moves is stamped, so shown unconditionally it was a chip on
+            // most of the table that meant nothing on any of them. It is still the only visible explanation for why a
+            // unit's defensive bonus switched off this round - so it stays Normal for a bearer that carries a rule
+            // testing it (directly or through a rule grant - an Aura, a Buff, a Versatile Defense pick; #479), and
+            // disappears for everyone else. RoundEnd - the rule's window is the round.
             new(TokenType.MOVED_THIS_ROUND_ID, "Moved", EValence.Neutral, ETokenProminence.Normal,
                 DefaultClearTrigger: new TokenClearTrigger.RoundEnd(),
                 Description: "Has moved this round - rules that reward holding position are switched off " +

@@ -151,6 +151,8 @@ namespace FDG.Tests
                 "the pending marker is spent by arriving");
             Assert.That(copy.Tokens.HasToken(TokenType.ArrivedFromReserve), Is.True,
                 "'can't seize or contest objectives on the round they deploy'");
+            // #479 (plan D4): arrival is placement - the copy arrives unmoved for the round.
+            Assert.That(copy.Tokens.HasToken(TokenType.MovedThisRound), Is.False);
         }
 
         // #426: the real AI resolver answering the 3.6 arrival - a picket line along the bottom edge blocks

@@ -837,9 +837,11 @@ public abstract record Effect
     {
         public override void Apply(RuleInvocation ruleInvocation, List<RuleOperation> operations)
         {
+            // #479: an own move when the unit that moves IS the bearer (a passive Harassing, a self-targeted ability);
+            // a cross-unit move (Mind Control's victim, resolved with the caster as bearer) is someone else's doing.
             operations.Add(new RuleOperation.InvokeTriggeredMove(
                 ruleInvocation.EffectiveTarget, MaxInches, IsOptional, ruleInvocation.Bearer.PlayerID,
-                OncePerRoundKey));
+                OncePerRoundKey, OwnMove: ruleInvocation.EffectiveTarget.ID == ruleInvocation.Bearer.ID));
         }
     }
 

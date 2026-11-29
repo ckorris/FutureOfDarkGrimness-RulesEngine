@@ -249,6 +249,8 @@ namespace FDG.Tests
             Assert.That(TransportUtilities.IsEmbarked(squad.GetValue()), Is.True);
             Assert.That(TransportUtilities.GetTransportId(squad.GetValue()), Is.EqualTo(transport.GetValue().ID));
             Assert.That(squad.GetValue().GetIsOnBattlefield(), Is.False, "the unit is set aside off-table.");
+            // #479 (plan D4): boarding stamps no MovedThisRound (the move that reached the transport, if any, did).
+            Assert.That(squad.GetValue().Tokens.HasToken(TokenType.MovedThisRound), Is.False);
         }
 
         [Test]

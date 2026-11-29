@@ -105,8 +105,23 @@ namespace FDG.Stages
         /// <paramref name="atDeployment"/> marks the deploy-time reposition (Vanguard / Fanatic / Drakesworn), which is
         /// part of placing the unit, not moving it, and so is offered as before.</para>
         /// </summary>
-        public static Task OfferFromOperations(IGameContext gameContext, UnitData unit,
+        /// <para>#479: away from deployment the fold is the unit's own free move (OPR 3.6.1, plan D4 amended: "free extra
+        /// moves also count as moving"), so a fold that actually changed the unit's position - either shape - stamps
+        /// <see cref="Rules.Foundation.TokenType.MovedThisRound"/> (<see cref="MovedThisRoundStamp"/>). The deploy-time
+        /// reposition never does: it is part of placing the unit, before round 1 begins.</para>
+        public static async Task OfferFromOperations(IGameContext gameContext, UnitData unit,
             IReadOnlyList<RuleOperation> operations, string? taskName = null, bool atDeployment = false)
+        {
+            List<FDG.Position> before = MovedThisRoundStamp.Snapshot(unit);
+            await OfferFold(gameContext, unit, operations, taskName, atDeployment);
+            if (!atDeployment)
+            {
+                MovedThisRoundStamp.StampIfMoved(unit, before);
+            }
+        }
+
+        private static Task OfferFold(IGameContext gameContext, UnitData unit,
+            IReadOnlyList<RuleOperation> operations, string? taskName, bool atDeployment)
         {
             List<RuleOperation.RepositionModels> repositions =
                 operations.OfType<RuleOperation.RepositionModels>().ToList();

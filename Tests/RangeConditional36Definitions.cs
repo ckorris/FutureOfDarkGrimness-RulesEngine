@@ -8,6 +8,12 @@ namespace FDG.Tests
     // WeaponRules36Definitions convention. The app-side RangeConditional36ShippedDataTests asserts the authored JSON
     // has exactly these entries (with the 3.6.0 text), so the engine tests and the data cannot drift apart. One shape
     // stands for each family; the siblings named in each comment share it entry for entry.
+    //
+    // #479: the OFFENSIVE half below is still what ships (until #478). The DEFENSIVE / MORALE / RANGE-DEBUFF shapes
+    // (MinusHit, PlusDefense, Ward, Shroud, Morale) are now the LEGACY 3.6.0 copies: OPR 3.6.1 replaced their "from over
+    // 9"/6" away" with "as long as they haven't activated and moved" (NotMoved361Definitions, the shipped shapes), but
+    // every bundled .fdgbook embeds these 3.6.0 copies until the #481 re-bake and 3.6.0 .fdgarmy files keep them for good,
+    // so RangeConditionalDefensive/Morale/RangeFamily36 tests keep pinning that they still load and evaluate.
     internal static class RangeConditional36Definitions
     {
         // The 9"/6" pair is each rule's DATA (the condition's fields), never an engine constant.

@@ -9,7 +9,7 @@ using NUnit.Framework;
 
 namespace FDG.Tests
 {
-    // #308: the "Moved" token is stamped on EVERY unit that moves, but only a rule that tests it (Mobile
+    // #308: the "Moved" token is stamped on EVERY unit that moves, but only a rule that tests it (3.5 Mobile
     // Artillery's defensive arm) makes it worth showing. TokenDefinition.VisibleOnlyWhenRead + the
     // TokenReadership walk decide that per BEARER, so the chip appears on the artillery piece and nowhere
     // else. These pin both halves: the readership walk, and the prominence it drives.
@@ -124,6 +124,78 @@ namespace FDG.Tests
         public void Readership_IsFalseForANullBearer()
         {
             Assert.That(TokenReadership.IsReadByAnyRule(null, TokenType.MovedThisRound), Is.False);
+        }
+
+        // ── #479: readers held by grant ─────────────────────────────────────────────────────────────────
+        // The 3.6.1 "haven't activated and moved" family made the token worth showing on far more units, and many of
+        // them hold the reader by GRANT, not as an attached rule: Melee / Ranged Shrouding Aura (52 / 25 shipped refs),
+        // Versatile Defense Aura (55), the Enhanced X Auras, the X Buffs, and Versatile Defense's own pick helpers.
+
+        [Test]
+        public void Readership_FollowsARuleGrantToken_ThroughTheResolver()
+        {
+            DataBinding<UnitData> unit = MakeUnit();
+            unit.GetValue().Tokens.AddToken(new Token(TokenType.RuleGrant, 1, new TokenClearTrigger.ManualOnly(),
+                Payload: new TokenPayload.RuleGrant("HoldsPosition", ELifetime.Aura)));
+            RuleResolver resolver = ResolverWith(HoldsPositionRule().Definition);
+
+            Assert.That(TokenReadership.IsReadByAnyRule(unit.GetValue(), TokenType.MovedThisRound, resolver), Is.True,
+                "an aura-granted reader lights the chip");
+            Assert.That(TokenReadership.IsReadByAnyRule(unit.GetValue(), TokenType.MovedThisRound), Is.False,
+                "without a resolver only attached rules are walked, as before");
+            Assert.That(TokenDisplay.ResolveProminence(TokenDefinitionCatalog.Create(TokenType.MovedThisRound),
+                unit.GetValue(), resolver), Is.EqualTo(ETokenProminence.Normal));
+        }
+
+        [Test]
+        public void Readership_FollowsAnAuraTheUnitsOwnRuleGrants()
+        {
+            // "Melee Shrouding Aura": the hero's rule is only the aura; the reader is the rule it grants.
+            DataBinding<UnitData> unit = MakeUnit();
+            unit.GetValue().ModelBindings[0].GetValue().AttachRuleDefinition(new ResolvedRule("HoldsPosition Aura",
+                new SpecialRuleDefinition("HoldsPosition Aura",
+                    new[]
+                    {
+                        new HookEntry(EHookID.Lifecycle_OnUnitCreated, new Condition.Always(),
+                            new Effect.Aura("HoldsPosition"), ELifetime.UntilEndOfGame),
+                    },
+                    Array.Empty<ActivatedAbility>()),
+                Array.Empty<RuleArgument>()));
+
+            Assert.That(TokenReadership.IsReadByAnyRule(unit.GetValue(), TokenType.MovedThisRound,
+                ResolverWith(HoldsPositionRule().Definition)), Is.True);
+        }
+
+        [Test]
+        public void Readership_FollowsASelfPickHelper_AndIgnoresAFriendGrant()
+        {
+            // Versatile Defense: the rule is two self AddRule picks; the helpers read the token. A Buff that grants
+            // the reader to ANOTHER unit does not make the bearer a reader.
+            SpecialRuleDefinition Picker(ETargetAffinity affinity) => new("Picker",
+                Array.Empty<HookEntry>(),
+                new[]
+                {
+                    new ActivatedAbility(EHookID.Activation_OnActivationStart, new Cost.OncePerActivation(),
+                        new TargetSelector(affinity == ETargetAffinity.Self ? 0f : 12f, 1, 1, affinity,
+                            RequireLineOfSight: false),
+                        new Effect.AddRule("HoldsPosition", ELifetime.UntilNextActivation), new Condition.Always()),
+                });
+            RuleResolver resolver = ResolverWith(HoldsPositionRule().Definition);
+
+            DataBinding<UnitData> self = MakeUnit();
+            self.GetValue().AttachRuleDefinition(new ResolvedRule("Picker", Picker(ETargetAffinity.Self), Array.Empty<RuleArgument>()));
+            DataBinding<UnitData> buffer = MakeUnit();
+            buffer.GetValue().AttachRuleDefinition(new ResolvedRule("Picker", Picker(ETargetAffinity.Friend), Array.Empty<RuleArgument>()));
+
+            Assert.That(TokenReadership.IsReadByAnyRule(self.GetValue(), TokenType.MovedThisRound, resolver), Is.True);
+            Assert.That(TokenReadership.IsReadByAnyRule(buffer.GetValue(), TokenType.MovedThisRound, resolver), Is.False);
+        }
+
+        private static RuleResolver ResolverWith(SpecialRuleDefinition definition)
+        {
+            var resolver = new RuleResolver();
+            resolver.RegisterOrReplace(definition);
+            return resolver;
         }
 
         // 3.5 Mobile Artillery's defensive arm (a token reader of the same shape as 3.6 Artillery's), authored locally so the test doesn't depend on shipped book

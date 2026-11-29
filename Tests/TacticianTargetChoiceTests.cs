@@ -278,11 +278,14 @@ namespace FDG.Tests
         }
 
         // #442 (#434): Slayer / Ranged Slayer give AP(+2) only on a Hold. The resolver now prices the shot the way the
-        // engine will roll it - moved (the unit carries MovedThisRound) or held - so a held Slayer gun prefers the
-        // armoured target its AP cracks, and the same gun after a move goes for the soft one.
-        [TestCase(false, true)]
-        [TestCase(true, false)]
-        public async Task Shooting_HoldOnlyAp_IsPricedOnlyOnAHold(bool moved, bool expectArmoured)
+        // engine will roll it - moved or held - so a held Slayer gun prefers the armoured target its AP cracks, and the
+        // same gun after a move goes for the soft one. #479: "moved" is the request's AttackerMoved (the move ACTION the
+        // hit stages read), not the MovedThisRound token: a free move (Bounding) stamps the token without being a move
+        // action, and such a unit's shot is still a Hold (the third case).
+        [TestCase(false, false, true)]
+        [TestCase(true, true, false)]
+        [TestCase(false, true, true)]
+        public async Task Shooting_HoldOnlyAp_IsPricedOnlyOnAHold(bool moved, bool carriesMovedToken, bool expectArmoured)
         {
             var gun = new Weapon("Slayer Gun", 24f, 3, 0);
             gun.AttachRuleDefinition(new ResolvedRule("Ranged Slayer", new SpecialRuleDefinition("Ranged Slayer",
@@ -293,7 +296,7 @@ namespace FDG.Tests
                 },
                 Array.Empty<ActivatedAbility>(), ERuleScope.Weapon)));
             var attacker = MakeUnit(_us, 5, gun, atX: 20f, atZ: 20f);
-            if (moved)
+            if (carriesMovedToken)
                 attacker.GetValue().Tokens.AddToken(TokenDefinitionCatalog.Create(TokenType.MovedThisRound));
             var armoured = MakeUnit(_them, 2, Rifle(), atX: 32f, atZ: 14f, defense: 2, woundsPerModel: 3);
             var soft = MakeUnit(_them, 3, Rifle(), atX: 32f, atZ: 26f, defense: 6);
@@ -305,7 +308,7 @@ namespace FDG.Tests
                 {
                     new(armoured, attacker.GetValue().ModelBindings.ToHashSet(), new HashSet<DataBinding<ModelData>>()),
                     new(soft, attacker.GetValue().ModelBindings.ToHashSet(), new HashSet<DataBinding<ModelData>>()),
-                }, false, false, null, null) });
+                }, false, false, null, null) }, attackerMoved: moved);
             var choice = ((Selected<RangedAttackChoice>)await resolver.Resolve(request)).Value;
 
             Assert.That(choice.TargetUnit.Reference,

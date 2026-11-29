@@ -17,11 +17,10 @@ namespace FDG.Stages
 
         /// <summary>
         /// #333: how far the unit must actually travel before the move counts as a move for
-        /// <see cref="TokenType.MovedThisRound"/>. A float epsilon, not a game rule - the recorded distance
-        /// is a sum of 2D hops, so a path of waypoints placed on the models' own positions can land a hair
-        /// off zero. Any deliberate move clears it by orders of magnitude.
+        /// <see cref="TokenType.MovedThisRound"/> - <see cref="MovedThisRoundStamp.MinDistanceInches"/>, the one
+        /// epsilon every stamping seam shares (#479).
         /// </summary>
-        private const float MOVED_TOKEN_MIN_DISTANCE_INCHES = 0.0001f;
+        private const float MOVED_TOKEN_MIN_DISTANCE_INCHES = MovedThisRoundStamp.MinDistanceInches;
 
         public MovementStage(IGameContext gameContext, IStateMachineLayer<IUnitActionContext> parent) : base(gameContext, parent)
         {
@@ -97,16 +96,12 @@ namespace FDG.Stages
             // ran above): declining to move is a choice the unit made with its move, not a free hold.
             if (distance <= MOVED_TOKEN_MIN_DISTANCE_INCHES) return;
 
-            // #197 MovedThisRound (built for 3.5 Mobile Artillery; read by 3.6 Artillery / Entrenched): the same fact, but round-scoped and on the UNIT, so a rule can read it
-            // from the far side of the table during someone else's activation (HasMoved above is
-            // per-activation and only legible to the mover's own stages). This is the one seam a declared
-            // move has actually resolved at - the back-out returned above, so a cancelled move never
-            // stamps. Idempotent: a second move in the same round finds the token already there.
-            IUnit movedUnit = selfContext.ActivatingUnit.GetValue();
-            if (!movedUnit.Tokens.HasToken(TokenType.MovedThisRound))
-            {
-                movedUnit.Tokens.AddToken(TokenDefinitionCatalog.Create(TokenType.MovedThisRound));
-            }
+            // #197 MovedThisRound (read by 3.6 Artillery / Entrenched and, since #479, the 3.6.1 "haven't activated and
+            // moved" family): the same fact, but round-scoped and on the UNIT, so a rule can read it from the far side
+            // of the table during someone else's activation (HasMoved above is per-activation and only legible to the
+            // mover's own stages). This is the seam a declared move (Advance, Rush, or a Charge's move) has actually
+            // resolved at - the back-out returned above, so a cancelled move never stamps. Idempotent.
+            MovedThisRoundStamp.Stamp(selfContext.ActivatingUnit.GetValue());
         }
     }
 }

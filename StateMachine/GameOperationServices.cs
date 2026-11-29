@@ -32,7 +32,8 @@ namespace FDG.Stages
             _atDeployment = atDeployment;
         }
 
-        public async Task MoveUnit(IUnit unit, float maxInches, bool isOptional, PlayerID? controller = null)
+        public async Task MoveUnit(IUnit unit, float maxInches, bool isOptional, PlayerID? controller = null,
+            bool ownMove = false)
         {
             // #477: OPR 3.6.1 Immobile "May not move or be moved". Every triggered move funnels through here - an
             // enemy's forced move (Mind Control, Deep Hypnosis, Seductive Invocation) and the unit's own (Harassing /
@@ -125,6 +126,10 @@ namespace FDG.Stages
                 movements = selectedPath.Value;
             }
 
+            // #479: where the models stood before the move commits, so an own move that changed the unit's position
+            // stamps MovedThisRound (a zero move - every model handed back its own position - does not).
+            List<Position> before = MovedThisRoundStamp.Snapshot(unitBinding.GetValue());
+
             // Validated above against the same state, so this commits; the guard only keeps a surprise from
             // ending the game.
             if (!MovementExecutor.TryMove(_gameContext, unitBinding, movements, maxInches,
@@ -134,6 +139,14 @@ namespace FDG.Stages
                 _gameContext.LogDebug($"Triggered move for {unit.Name} not committed: "
                     + MovementUtilities.DescribeErrors(commitErrors) + ".");
                 return;
+            }
+
+            // #479 (OPR 3.6.1, plan D4 amended): the unit's own free move counts as moving for the "haven't activated
+            // and moved" family (and Artillery / Entrenched, which read the same token). An enemy-directed forced move
+            // (ownMove false) and anything placed at deployment never stamp.
+            if (ownMove && !_atDeployment)
+            {
+                MovedThisRoundStamp.StampIfMoved(unitBinding.GetValue(), before);
             }
 
             // Land the dangerous-terrain test now the models are in place, same as the normal-move stage —

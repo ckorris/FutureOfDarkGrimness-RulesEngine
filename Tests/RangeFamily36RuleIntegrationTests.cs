@@ -16,6 +16,8 @@ namespace FDG.Tests
     // charge budget every reader shares (MovementActionContext, its per-model budgets, the AI's ChargeBudget) and the
     // per-target query DefinePathStage applies (MovementRuleQueries.EffectiveChargeDistanceAgainst). Also Lustbound's
     // 3.6 movement numbers.
+    // #479: the Darkborn cases use the LEGACY 3.6.0 shape (no "haven't moved" gate) that bundled books embed until #481;
+    // they pin the range-family arithmetic, which 3.6.1 did not change. The gated 3.6.1 shape: NotMoved361RuleIntegrationTests.
     [TestFixture]
     public class RangeFamily36RuleIntegrationTests
     {

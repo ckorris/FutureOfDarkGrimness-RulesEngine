@@ -76,6 +76,9 @@ namespace FDG.Tests
 
             Assert.That(spawned.Tokens.HasToken(TokenType.JoinsRoundInProgress), Is.True,
                 "marked to join the round in progress");
+            // #479 (plan D4): placed, not moved - the spawn and the spawner both stay unmoved.
+            Assert.That(spawned.Tokens.HasToken(TokenType.MovedThisRound), Is.False);
+            Assert.That(spawner.GetValue().Tokens.HasToken(TokenType.MovedThisRound), Is.False);
         }
 
         // #426 (Core Rules v3.6.0): "Units placed via Spawn can't seize or contest objectives on the round

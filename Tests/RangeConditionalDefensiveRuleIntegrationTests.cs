@@ -14,6 +14,10 @@ namespace FDG.Tests
     // Changebound's -1 to hit (DetermineHitRollStage), Guarded's +1 to Defense (RollToHitStage ->
     // DetermineSaveRollsNeededStage), and Knightborn's wound ignore (AssignWoundsStage, histogram mode): spell wounds on
     // 2+, other wounds on 6+ only when shot/charged from over range. Shooting at 10" vs 8", charges from 7" vs 5".
+    //
+    // #479: LEGACY. These are the 3.6.0 shapes (RangeConditional36Definitions), which OPR 3.6.1 replaced with "as long as
+    // they haven't activated and moved" (NotMoved361RuleIntegrationTests). They stay because every bundled book embeds
+    // them until the #481 re-bake and 3.6.0 .fdgarmy files keep them: the attackedFromOver kind must keep evaluating.
     [TestFixture]
     public class RangeConditionalDefensiveRuleIntegrationTests
     {

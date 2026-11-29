@@ -293,14 +293,17 @@ public abstract record RuleOperation
     /// this way": a unit already moved this round under the same key is not moved again, and a unit that actually
     /// moved (a declined or zero-length move does not count) is stamped for the rest of the round
     /// (<see cref="OncePerRoundMoveToken"/>, RoundEnd clear). Null for every other triggered move.</para>
+    /// <para>#479: <see cref="OwnMove"/> - the moving unit is the rule's own bearer (Harassing, a self-targeted move
+    /// ability, the activation-time move family), so a real move stamps MovedThisRound; false for a move an enemy
+    /// forces (the bearer is the caster). Set structurally by <see cref="Effect.TriggeredMove"/>, never by rule name.</para>
     public sealed record InvokeTriggeredMove(IUnit Unit, float MaxInches, bool IsOptional,
-        PlayerID? Controller = null, string? OncePerRoundKey = null) : ExecutableOperation
+        PlayerID? Controller = null, string? OncePerRoundKey = null, bool OwnMove = false) : ExecutableOperation
     {
         public override async Task Execute(IOperationServices services)
         {
             if (OncePerRoundKey == null)
             {
-                await services.MoveUnit(Unit, MaxInches, IsOptional, Controller);
+                await services.MoveUnit(Unit, MaxInches, IsOptional, Controller, OwnMove);
                 return;
             }
 
@@ -313,7 +316,7 @@ public abstract record RuleOperation
             }
 
             List<Position> before = Unit.Models.Select(model => model.Position).ToList();
-            await services.MoveUnit(Unit, MaxInches, IsOptional, Controller);
+            await services.MoveUnit(Unit, MaxInches, IsOptional, Controller, OwnMove);
             bool moved = Unit.Models.Select(model => model.Position).Where((now, i) => i < before.Count
                 && (System.Math.Abs(now.x - before[i].x) > 0.001f || System.Math.Abs(now.z - before[i].z) > 0.001f))
                 .Any();

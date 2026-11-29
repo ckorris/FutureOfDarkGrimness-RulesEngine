@@ -185,7 +185,10 @@ namespace FDG.Stages
                     ? context.PendingDeclarations
                         .Select(pending => new DeclaredShot(pending.Weapon, pending.TargetUnit, pending.Copies))
                         .ToList()
-                    : new List<DeclaredShot>());
+                    : new List<DeclaredShot>(),
+                // #479: the move ACTION fact the hit stages read, so a resolver need not infer it from MovedThisRound
+                // (which a free move now stamps too).
+                attackerMoved: context.AttackerMoved);
 
             CancellableResult<RangedAttackChoice> attackResult = await context.PlayerRequester()
                 .RequestDecision<ChooseRangedAttackRequest, CancellableResult<RangedAttackChoice>>(chooseWeaponRequest);

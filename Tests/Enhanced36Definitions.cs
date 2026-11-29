@@ -10,6 +10,10 @@ namespace FDG.Tests
     // authored JSON has exactly these entries (with the 3.6.0 text), so the engine tests and the data cannot drift apart.
     // One shape stands for each family; the siblings named in each comment share it entry for entry.
     //
+    // #479: Shrink and the defensive / morale C complements (MinusHit, PlusDefense, Ward, Morale) are now the LEGACY
+    // 3.6.0 copies (complements of the 9"/6" gate; Shrink a second stacked -4"/-2") - what the bundled books embed until
+    // #481 and 3.6.0 armies keep. The 3.6.1 shipped shapes are NotMoved361Definitions.Enhanced*.
+    //
     // Every entry is gated on the bearer having X (Condition.UnitHasRule, which since #433 reads the unit list, grant
     // tokens, living models and their weapons), so an Enhanced rule without its base is inert.
     internal static class Enhanced36Definitions

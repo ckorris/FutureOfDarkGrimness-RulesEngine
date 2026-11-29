@@ -48,6 +48,8 @@ namespace FDG.Tests
             Assert.That(TransportUtilities.IsEmbarked(occupant.GetValue()), Is.False, "the occupant is no longer embarked.");
             Assert.That(occupant.GetValue().GetIsOnBattlefield(), Is.True, "the occupant is placed near the wreck (on the table).");
             Assert.That(occupant.GetValue().Tokens.HasToken(TokenType.Shaken), Is.True, "spilled-out occupants are Shaken.");
+            // #479 (plan D4): spillout is placement, never the unit's own move.
+            Assert.That(occupant.GetValue().Tokens.HasToken(TokenType.MovedThisRound), Is.False);
         }
 
         // #309: same networked-client ordering pin as AmbushRuleIntegrationTests / the disembark

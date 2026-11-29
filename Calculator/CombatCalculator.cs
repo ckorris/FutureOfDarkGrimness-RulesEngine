@@ -125,7 +125,10 @@ namespace FDG.Calculator
             // so Artillery's Subject arm (and any other reader of the target's moved state) answers through the
             // real stages. Whether anything on this defender reads it is reported so the front end offers the
             // input only when it changes something.
-            bool defenderMovedMatters = TokenReadership.IsReadByAnyRule(defendingUnit, TokenType.MovedThisRound);
+            // #479: through the resolver, so a defender holding a reader by grant (Melee Shrouding Aura, Versatile
+            // Defense's pick) counts too.
+            bool defenderMovedMatters = TokenReadership.IsReadByAnyRule(defendingUnit, TokenType.MovedThisRound,
+                context.RuleEvaluator.RuleResolver);
             if (situation.DefenderMoved && !defendingUnit.Tokens.HasToken(TokenType.MovedThisRound))
             {
                 defendingUnit.Tokens.AddToken(TokenDefinitionCatalog.Create(TokenType.MovedThisRound));

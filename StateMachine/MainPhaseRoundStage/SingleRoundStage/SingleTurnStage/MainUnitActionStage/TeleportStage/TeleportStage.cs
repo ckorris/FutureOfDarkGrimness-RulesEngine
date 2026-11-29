@@ -165,10 +165,7 @@ namespace FDG.Stages
                 // shots, and the round-scoped "has moved" fact the far side of the table reads (3.6 Artillery /
                 // Entrenched) is stamped as a move stamps it. Past 3" it is a Rush.
                 context.RegisterTeleported(pastAdvanceBand);
-                if (!unit.Tokens.HasToken(TokenType.MovedThisRound))
-                {
-                    unit.Tokens.AddToken(TokenDefinitionCatalog.Create(TokenType.MovedThisRound));
-                }
+                MovedThisRoundStamp.Stamp(unit);
             }
 
             GameContext.Log(!anyMoved ? $"{unit.Name} held its position."

@@ -2074,8 +2074,10 @@ public static class CoreRuleCatalog
         Description: "This model gets +6\" range on its weapons when shooting.");
 
     /// <summary>
-    /// Ranged Shrouding (#102, OPR 3.6 numbers since #432): "When a unit where most models have this rule is
-    /// targeted by an enemy unit for shooting, that enemy unit gets -4" range to a min. of 6"." A Subject-seat
+    /// Ranged Shrouding (#102, OPR 3.6 numbers since #432; #479 the 3.6.1 condition): "If most models in this unit have
+    /// this rule, as long as they haven't activated and moved during their activation this round, when they are targeted
+    /// by an enemy unit for shooting, the enemy unit gets -4" range to a min. of 6"." The "haven't moved" gate is
+    /// <c>Not(TokenPresent(MovedThisRound))</c> on the bearer (the defender), the Artillery shape (#479 D1). A Subject-seat
     /// passive at <see cref="EHookID.Shooting_OnRangeCheck"/> emitting <see cref="Effect.RangeModifier"/>(−4, floor
     /// 6) — the defender contributes the debuff, mirroring how <see cref="Shielded"/> contributes a Subject-seat save
     /// bonus. Scope: "where MOST MODELS have this rule" is enforced by <see cref="Condition.MostModelsHaveThisRule"/>
@@ -2087,19 +2089,22 @@ public static class CoreRuleCatalog
         new[]
         {
             new HookEntry(EHookID.Shooting_OnRangeCheck,
-                new Condition.MostModelsHaveThisRule(),
+                new Condition.And(NotMovedThisRound, new Condition.MostModelsHaveThisRule()),
                 new Effect.RangeModifier(Delta: -4, MinResultInches: 6),
                 ELifetime.ThisActivation,
                 ERuleSeat.Subject),
         },
         Array.Empty<ActivatedAbility>(),
         Valence: EValence.Positive,
-        Description: "When a unit where most models have this rule is targeted by an enemy unit for shooting, that " +
-            "enemy unit gets -4\" range to a min. of 6\".");
+        Description: "If most models in this unit have this rule, as long as they haven't activated and moved during " +
+            "their activation this round, when they are targeted by an enemy unit for shooting, the enemy unit gets -4\" " +
+            "range to a min. of 6\".");
 
     /// <summary>
-    /// Melee Shrouding (#029, OPR 3.6 since #432): "When a unit where most models have this rule is targeted by an
-    /// enemy unit for charging, that enemy unit gets -2" range to a min. of 6"." — the charge twin of
+    /// Melee Shrouding (#029, OPR 3.6 since #432; #479 the 3.6.1 condition): "If most models in this unit have this
+    /// rule, as long as they haven't activated and moved during their activation this round, when they are targeted by
+    /// an enemy unit for charging, the enemy unit gets -2" range to a min. of 6"." (gated like
+    /// <see cref="RangedShrouding"/>) — the charge twin of
     /// <see cref="RangedShrouding"/>, written in #432's range family: a Subject-seat <see cref="Effect.RangeModifier"/>
     /// with only a CHARGE half (<c>Delta 0, ChargeDelta −2, floor 6</c>) at <see cref="EHookID.Shooting_OnRangeCheck"/>.
     /// Charge range is the charge move, so <see cref="MovementRuleQueries.EffectiveChargeDistanceAgainst"/> folds it
@@ -2114,15 +2119,24 @@ public static class CoreRuleCatalog
         new[]
         {
             new HookEntry(EHookID.Shooting_OnRangeCheck,
-                new Condition.MostModelsHaveThisRule(),
+                new Condition.And(NotMovedThisRound, new Condition.MostModelsHaveThisRule()),
                 new Effect.RangeModifier(Delta: 0, MinResultInches: 6, ChargeDelta: -2),
                 ELifetime.ThisActivation,
                 ERuleSeat.Subject),
         },
         Array.Empty<ActivatedAbility>(),
         Valence: EValence.Positive,
-        Description: "When a unit where most models have this rule is targeted by an enemy unit for charging, that " +
-            "enemy unit gets -2\" range to a min. of 6\".");
+        Description: "If most models in this unit have this rule, as long as they haven't activated and moved during " +
+            "their activation this round, when they are targeted by an enemy unit for charging, the enemy unit gets -2\" " +
+            "range to a min. of 6\".");
+
+    /// <summary>
+    /// #479: OPR 3.6.1's "as long as they haven't activated and moved during their activation this round" - the bearer
+    /// carries no <see cref="Rules.Foundation.TokenType.MovedThisRound"/> (who stamps it: the note on the token id). The
+    /// shape 3.6 Artillery's defensive arm and the supplement's 3.6.1 family share.
+    /// </summary>
+    private static Condition NotMovedThisRound =>
+        new Condition.Not(new Condition.TokenPresent(Rules.Foundation.TokenType.MovedThisRound));
 
     // Unpredictable family (#197 P15): a per-attack-action randomized branch ---------------------------
 

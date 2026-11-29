@@ -42,10 +42,11 @@ namespace FDG.Ai.Tactician.Resolvers
             WeaponTargetStats? bestStats = null;
             float bestScore = float.NegativeInfinity;
             // #442 (#425 / #434): whether this shot follows a move - the engine's AttackerMoved (ShootStage passes the
-            // activation's HasMoved). A unit that moved this round carries MovedThisRound (one activation per round),
-            // so a Hold is priced as a Hold: Slayer / Ranged Slayer's AP(+2), Indirect's and Artillery's arms. (Was
-            // always "moved", the pessimistic side.)
-            bool moved = request.AttackingUnit.GetValue().Tokens.HasToken(Rules.Foundation.TokenType.MovedThisRound);
+            // activation's HasMoved), so a Hold is priced as a Hold: Slayer / Ranged Slayer's AP(+2), Indirect's and
+            // Artillery's arms. #479: read from the request, not inferred from MovedThisRound - a free move (Bounding at
+            // activation start) now stamps that token without being a move action, and the stages would roll the shot
+            // as a Hold.
+            bool moved = request.AttackerMoved;
 
             foreach (WeaponOption option in request.WeaponOptions)
             {

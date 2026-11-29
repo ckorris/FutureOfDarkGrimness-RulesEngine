@@ -125,12 +125,14 @@ public static class TokenDisplay
     /// A null <paramref name="bearer"/> leaves the declared prominence alone: the caller cannot prove
     /// the token is unread, and silently hiding it would be worse than a chip too many.
     /// </summary>
-    public static ETokenProminence ResolveProminence(Token token, IUnit? bearer)
+    /// <para>#479: <paramref name="rules"/> lets the readership walk follow the rules the bearer holds by grant (an
+    /// Aura, a Buff, a pick helper) - see <see cref="TokenReadership.IsReadByAnyRule"/>.</para>
+    public static ETokenProminence ResolveProminence(Token token, IUnit? bearer, IRuleResolver? rules = null)
     {
         TokenDefinition def = TokenDefinitionCatalog.Lookup(token.Type);
         if (!def.VisibleOnlyWhenRead || bearer == null) return def.Prominence;
 
-        return TokenReadership.IsReadByAnyRule(bearer, token.Type)
+        return TokenReadership.IsReadByAnyRule(bearer, token.Type, rules)
             ? def.Prominence
             : ETokenProminence.Invisible;
     }
@@ -149,7 +151,7 @@ public static class TokenDisplay
             Name: DescribeName(token),
             Description: DescribeDetail(token, rules),
             Valence: ResolveValence(token, rules),
-            Prominence: ResolveProminence(token, bearer),
+            Prominence: ResolveProminence(token, bearer, rules),
             Count: token.Count,
             IsModelScoped: isModelScoped,
             LifetimeText: DescribeLifetime(token.ClearTrigger),

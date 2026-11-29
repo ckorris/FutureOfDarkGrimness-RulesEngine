@@ -32,6 +32,7 @@ namespace FDG.Tests
         [TestCase("OPR v3.5.3", true)]
         [TestCase("OPR v3.5.1", true)]
         [TestCase("OPR v3.6.0", false)]
+        [TestCase("OPR v3.6.1", false)]
         [TestCase("OPR v3.6.2", false)]
         [TestCase(null, false)]
         [TestCase("", false)]
@@ -48,10 +49,41 @@ namespace FDG.Tests
             Assert.That(line!.All(c => c < 128), Is.True, "game text is ASCII-only");
         }
 
+        // #482 (plan D6): the patch-level line, pinned on explicit stamps so it does not depend on what
+        // OprRulesVersion.CurrentStamp says today (#483 bumps it to OPR v3.6.1, and then every 3.6.0 list gets this line).
+        [TestCase("OPR v3.6.0", "OPR v3.6.1", true)]
+        [TestCase("OPR v3.6", "OPR v3.6.1", true)]   // no patch reads as .0
+        [TestCase("OPR v3.6.1", "OPR v3.6.1", false)]
+        [TestCase("OPR v3.6.2", "OPR v3.6.1", false)] // forged on newer data: nothing to update
+        [TestCase("OPR v3.5.3", "OPR v3.6.1", false)] // a minor behind is the legacy line's, not this one
+        [TestCase(null, "OPR v3.6.1", false)]
+        [TestCase("custom", "OPR v3.6.1", false)]
+        public void IsOlderPatch_OnlyForTheSameMajorMinorAndAnOlderPatch(string? stamp, string current, bool older) =>
+            Assert.That(LegacyArmyNotice.IsOlderPatch(stamp, current), Is.EqualTo(older));
+
         [Test]
-        public void NoNotice_ForA36Army_OrAHandAuthoredOne()
+        public void A360Army_InA361Build_GetsThePatchLine_NotTheLegacyLine()
         {
-            Assert.That(LegacyArmyNotice.Line(ForgeArmy("New", "OPR v3.6.0")), Is.Null);
+            string? line = LegacyArmyNotice.Line(ForgeArmy("Old Guard", "OPR v3.6.0"), "OPR v3.6.1");
+
+            Assert.That(line, Is.EqualTo("Army 'Old Guard' was built on OPR v3.6.0; re-forge it to update to OPR v3.6.1"));
+            Assert.That(line!.All(c => c < 128), Is.True, "game text is ASCII-only");
+            Assert.That(LegacyArmyNotice.IsLegacy("OPR v3.6.0", "OPR v3.6.1"), Is.False, "a patch behind is not legacy");
+        }
+
+        [Test]
+        public void TheLegacyLine_StillWins_ForAnOlderMinor_AgainstAnExplicitStamp()
+        {
+            Assert.That(LegacyArmyNotice.Line("Bug Swarm", "OPR v3.5.3", "OPR v3.6.1"),
+                Is.EqualTo("Army 'Bug Swarm' was built for OPR v3.5.3; it plays with 3.6 rules"));
+            Assert.That(LegacyArmyNotice.Line("New", "OPR v3.6.1", "OPR v3.6.1"), Is.Null);
+            Assert.That(LegacyArmyNotice.Line("Newer", "OPR v3.6.2", "OPR v3.6.1"), Is.Null);
+        }
+
+        [Test]
+        public void NoNotice_ForAnArmyOnTheCurrentStamp_OrAHandAuthoredOne()
+        {
+            Assert.That(LegacyArmyNotice.Line(ForgeArmy("New", OprRulesVersion.CurrentStamp)), Is.Null);
             Assert.That(LegacyArmyNotice.Line(new ArmyListFile { Name = "Hand-made" }), Is.Null,
                 "a list with no embedded book carries no stamp, so nothing says it is old");
         }

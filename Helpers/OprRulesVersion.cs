@@ -8,7 +8,7 @@ namespace FDG
     /// the stamp written into every saved game (<see cref="SaveLoad.GameSaveSerializer.Save"/>), and the
     /// major.minor the legacy notices compare an old file's stamp against (<see cref="ArmyBuilding.LegacyArmyNotice"/>
     /// for armies, <see cref="SaveLoad.LegacySaveNotice"/> for saves). Same shape as the version stamp of the shipped
-    /// books ("OPR v3.6.0", <see cref="ArmyBuilding.BookFile.Version"/>), so a book stamp and a save stamp compare alike.
+    /// books ("OPR v3.6.1", <see cref="ArmyBuilding.BookFile.Version"/>), so a book stamp and a save stamp compare alike.
     ///
     /// Bump <see cref="CurrentStamp"/> with the ruleset, alongside RULES_VERSION in the superproject's
     /// scripts/build-dist.sh and .github/workflows/release.yml (CLAUDE.md, Versioning): the release title, the
@@ -16,8 +16,8 @@ namespace FDG
     /// </summary>
     public static class OprRulesVersion
     {
-        /// <summary>The full stamp of the ruleset this build plays, "OPR v3.6.0".</summary>
-        public const string CurrentStamp = "OPR v3.6.0";
+        /// <summary>The full stamp of the ruleset this build plays, "OPR v3.6.1".</summary>
+        public const string CurrentStamp = "OPR v3.6.1";
 
         // Declared before CurrentMajorMinor: static field initializers run in textual order.
         private static readonly Regex VersionPattern = new(@"v?(\d+)\.(\d+)(?:\.(\d+))?", RegexOptions.CultureInvariant);

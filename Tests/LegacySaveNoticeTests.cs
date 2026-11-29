@@ -38,7 +38,7 @@ namespace FDG.Tests
         [Test]
         public void TheOneEngineStamp_IsWhatSavesCarry_AndWhatBothNoticesCompareAgainst()
         {
-            Assert.That(OprRulesVersion.CurrentStamp, Is.EqualTo("OPR v3.6.0"));
+            Assert.That(OprRulesVersion.CurrentStamp, Is.EqualTo("OPR v3.6.1"));
             Assert.That(OprRulesVersion.CurrentMajorMinor, Is.EqualTo("3.6"));
             Assert.That(LegacyArmyNotice.CurrentRules, Is.EqualTo(OprRulesVersion.CurrentMajorMinor),
                 "the army notice derives its major.minor from the same stamp the saves carry");
@@ -50,7 +50,7 @@ namespace FDG.Tests
         public void SaveThenLoad_ReadsBackTheCurrentStamp_AndRaisesNoNotice()
         {
             string json = SaveOfADefaultStore();
-            Assert.That(JObject.Parse(json)["RulesVersion"]?.ToString(), Is.EqualTo("OPR v3.6.0"));
+            Assert.That(JObject.Parse(json)["RulesVersion"]?.ToString(), Is.EqualTo("OPR v3.6.1"));
 
             GameDataStore loaded = GameSaveSerializer.Load(json, out string? stamp);
 

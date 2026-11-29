@@ -37,9 +37,18 @@ namespace FDG.Stages
             // strikes back and kills the charger has won the melee exactly as a charger that wipes out its
             // defender has, and gets the same 3" move. This stage used to key off the attacker alone, so a
             // dead attacker skipped consolidation entirely and the unit that won never moved.
-            // (The disengage case stays one-sided: only the attacker falls back when both sides survive.)
+            // (The disengage case stays one-sided: only the CHARGER falls back when both sides survive.)
+            //
+            // #485: "else chargers must move back" - the charger, read from the immutable ChargingUnit capture, as
+            // PileInStage, ApplyFatigueStage and PostMeleeStage read it. DetermineStrikeOrderStage swaps
+            // AttackingUnit / DefendingUnit for the rest of the melee when a Counter defender strikes first or an
+            // Unwieldy charger strikes last, so the attacker seat named the CHARGED unit here and the charger never
+            // separated. The wipeout survivor stays seat-neutral (whoever is alive). A melee with no charge capture
+            // keeps the attacker seat, as before.
             bool wipeout = !attackerAlive || !defenderAlive;
-            DataBinding<UnitData> consolidatingUnit = attackerAlive ? context.AttackingUnit : context.DefendingUnit;
+            DataBinding<UnitData> consolidatingUnit = wipeout
+                ? (attackerAlive ? context.AttackingUnit : context.DefendingUnit)
+                : context.ChargingUnit ?? context.AttackingUnit;
             EConsolidationReason reason = wipeout ? EConsolidationReason.Wipeout : EConsolidationReason.Disengage;
             float maxDist = wipeout ? WIPEOUT_MAX_DISTANCE_INCHES : DISENGAGE_MAX_DISTANCE_INCHES;
 

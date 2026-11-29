@@ -659,7 +659,7 @@ public class OprBookImporterTests
     // #439 - the OPR 3.6.0 spell grammar, verbatim from the 2026-10-30 snapshots (one spell per new phrasing): the
     // weapon-scoped grant suffix on grants and marks, the +6" range grant/mark, the 3.6 Corrode Weapons, the
     // spell-token drain, the once-per-round morale move, 3.6 damage-rule names, a mark with its verb dropped, and the
-    // truncated Combat Possession.
+    // truncated Combat Possession. #477: plus Deep Hypnosis in its OPR 3.6.1 wording ("Each unit may only be moved ...").
     private const string Spells36Json = """
     {
       "name": "Spells36Grammar", "versionString": "3.6.0", "units": [], "upgradePackages": [],
@@ -690,6 +690,8 @@ public class OprBookImporterTests
           "effect": "Pick one enemy unit within 18\" in line of sight, which loses 2 spell tokens. Note that the target may not spend those spell tokens to prevent this effect." },
         { "name": "Seductive Invocation", "threshold": 1,
           "effect": "Pick one enemy unit within 18\" in line of sight, which must take a Morale Test. If failed you may move it by up to 6\" in a straight line in any direction. Units may only be moved once per round in this way." },
+        { "name": "Deep Hypnosis", "threshold": 3,
+          "effect": "Pick one enemy unit within 18\" in line of sight, which must take a Morale Test. If failed you may move it by up to 6\" in a straight line in any direction. Each unit may only be moved once per round in this way." },
         { "name": "Cerebral Trauma", "threshold": 3,
           "effect": "Pick one enemy unit within 24\" in line of sight, which takes 6 hits with AP(1) and Smash." },
         { "name": "Shattering Curse", "threshold": 2,
@@ -713,7 +715,7 @@ public class OprBookImporterTests
         BookFile book = OprBookImporter.Import(Spells36Json, "TestSource", "CC-BY-SA 4.0", warnings.Add);
 
         // Everything but the truncated source text parses; that one warns as a SOURCE defect, not a parser gap.
-        Assert.That(book.Spells, Has.Count.EqualTo(18));
+        Assert.That(book.Spells, Has.Count.EqualTo(19));
         Assert.That(warnings, Has.Count.EqualTo(1));
         Assert.That(warnings[0], Does.Contain("Combat Possession").And.Contain(OprBookImporter.TruncatedSpellWarning));
         Assert.That(warnings[0], Does.Not.Contain(OprBookImporter.UnrecognizedSpellWarning));
@@ -756,6 +758,10 @@ public class OprBookImporterTests
         var invocation = (Effect.TriggeredMove)((Effect.MoraleTestThen)EffectOf("Seductive Invocation")).OnFailure;
         Assert.That((invocation.MaxInches, invocation.IsOptional, invocation.OncePerRoundKey),
             Is.EqualTo((6f, true, "Seductive Invocation")));
+        // #477: OPR 3.6.1 says "Each unit may only be moved once per round in this way" - the same limit.
+        var hypnosis = (Effect.TriggeredMove)((Effect.MoraleTestThen)EffectOf("Deep Hypnosis")).OnFailure;
+        Assert.That((hypnosis.MaxInches, hypnosis.IsOptional, hypnosis.OncePerRoundKey),
+            Is.EqualTo((6f, true, "Deep Hypnosis")));
 
         // 3.6 damage-rule names ride WithRules; AP folds; the roll-dice sentence and "each" change nothing.
         Assert.That(EffectOf("Cerebral Trauma"), Is.EqualTo(new Effect.DealHits(6, new[] { "Smash" }, 1))

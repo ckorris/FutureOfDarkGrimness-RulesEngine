@@ -39,7 +39,7 @@ namespace FDG.Tests
         public const string PiercingChargeText = "This model gets AP(+1) on its weapons when charging.";
         public const string VersatileExpertText =
             "When this unit is activated, pick one effect: until the end of the activation all models with this rule " +
-            "in this unit either get AP(+1) when attacking, or get +1 to hit rolls when attacking.";
+            "in this unit either get AP(+1) on their weapons, or get +1 to hit rolls."; // #477: the OPR 3.6.1 wording
         public const string InfiltratingPrecisionStrikeText =
             "Counts as having Infiltrate, and gets +1 to hit rolls in melee on the round in which it deploys via this " +
             "rule.";
@@ -160,12 +160,12 @@ namespace FDG.Tests
 
         /// <summary>The AP helper: every attack but a spell's hits (Versatile Warrior's helpers exclude spells too).</summary>
         public static SpecialRuleDefinition VersatileExpertPiercing() => Unit("Versatile Expert (Piercing)",
-            "AP(+1) when attacking, for this activation.",
+            "AP(+1) on their weapons, for this activation.",
             new HookEntry(EHookID.Shooting_OnHitRollComplete, NotSpell, new Effect.RollModifier(ERollKind.Save, -1),
                 ELifetime.ThisAttack));
 
         public static SpecialRuleDefinition VersatileExpertPrecision() => Unit("Versatile Expert (Precision)",
-            "+1 to hit rolls when attacking, for this activation.",
+            "+1 to hit rolls, for this activation.",
             new HookEntry(EHookID.Shooting_OnHitRollModifier, new Condition.Always(),
                 new Effect.RollModifier(ERollKind.Hit, 1), ELifetime.ThisAttack));
 

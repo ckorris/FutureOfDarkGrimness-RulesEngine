@@ -2147,8 +2147,9 @@ public static class CoreRuleCatalog
             ELifetime.ThisAttack);
 
     /// <summary>
-    /// Unpredictable (#197 P15): "when attacking, roll one die and apply one effect to all models with this
-    /// rule: on a 1-3 AP(+1), on a 4-6 +1 to hit instead." The die is DECISIVE and rolled once per attack
+    /// Unpredictable (#197 P15; text OPR 3.6.1, #477): "when attacking, roll one die and apply one effect to all models
+    /// with this rule: on a 1-3 they get AP(+1) on their weapons, and on a 4-6 they get +1 to hit rolls instead." 3.6.1
+    /// only added "on their weapons": spell hits are already untouched (a spell's attack carries no rolled branch). The die is DECISIVE and rolled once per attack
     /// ACTION (<see cref="UnpredictableBranchResolver"/>, called from <c>CombatActionContext</c>), then
     /// carried down to the hit/save contexts so both arms read the SAME branch. Applies to both combat kinds,
     /// so neither arm carries an IsMelee gate.
@@ -2158,7 +2159,7 @@ public static class CoreRuleCatalog
         Array.Empty<ActivatedAbility>(),
         Valence: EValence.Positive,
         Description: "When attacking, roll one die and apply one effect to all models with this rule: on a 1-3 they " +
-            "get AP(+1), and on a 4-6 they get +1 to hit rolls instead.");
+            "get AP(+1) on their weapons, and on a 4-6 they get +1 to hit rolls instead.");
 
     /// <summary>
     /// Unpredictable Fighter (#197 P15): the melee-only <see cref="Unpredictable"/> - both arms gate on
@@ -2169,7 +2170,7 @@ public static class CoreRuleCatalog
         Array.Empty<ActivatedAbility>(),
         Valence: EValence.Positive,
         Description: "When in melee, roll one die and apply one effect to all models with this rule: on a 1-3 they " +
-            "get AP(+1), and on a 4-6 they get +1 to hit rolls instead.");
+            "get AP(+1) on their weapons, and on a 4-6 they get +1 to hit rolls instead.");
 
     /// <summary>
     /// Unpredictable Shooter (#197 P15): the shooting-only <see cref="Unpredictable"/> - both arms gate on
@@ -2184,7 +2185,7 @@ public static class CoreRuleCatalog
         Array.Empty<ActivatedAbility>(),
         Valence: EValence.Positive,
         Description: "When shooting, roll one die and apply one effect to all models with this rule: on a 1-3 they " +
-            "get AP(+1), and on a 4-6 they get +1 to hit rolls instead.");
+            "get AP(+1) on their weapons, and on a 4-6 they get +1 to hit rolls instead.");
 
     public static SpecialRuleDefinition UnpredictableFighterAura { get; } =
         UnitAura("Unpredictable Fighter Aura", UnpredictableFighterRuleName);

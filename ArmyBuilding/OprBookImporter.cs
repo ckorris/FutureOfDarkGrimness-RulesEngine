@@ -668,9 +668,11 @@ namespace FDG.ArmyBuilding
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         // #439: "Units may only be moved once per round in this way." after a morale-test move (Deep Hypnosis,
-        // Seductive Invocation) - the limit Mind Control carries since #434.
+        // Seductive Invocation) - the limit Mind Control carries since #434. #477: OPR 3.6.1 reworded it "Each unit may
+        // only be moved once per round in this way." (same meaning); without this the 3.6.1 re-bake would silently
+        // drop the limit from both spells. Either wording parses.
         private static readonly Regex OncePerRoundMoveClause = new(
-            "units may only be moved once per round in this way",
+            "(?:units|each unit) may only be moved once per round in this way",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         // "...which counts as being in Dangerous/Difficult Terrain once" — Cursed Stride / Aura of
@@ -786,7 +788,7 @@ namespace FDG.ArmyBuilding
             if (moraleTest.Success)
             {
                 string tail = moraleTest.Groups["tail"].Value;
-                // #439: "Units may only be moved once per round in this way" keys the move by the spell's own name
+                // #439: "Units (3.6.1: Each unit) may only be moved once per round in this way" keys the move by the spell's own name
                 // (D entry in WorkItems/439: the limit is per ability, not shared with the Mind Control rule).
                 string? oncePerRoundKey = OncePerRoundMoveClause.IsMatch(text) ? spellName : null;
                 Effect? onFailure =

@@ -234,6 +234,26 @@ public class WeaponEffectAssignerTests
             Is.EqualTo(expected));
     }
 
+    // ---------------- #481: weapon names new in OPR 3.6.1 ----------------
+
+    [TestCase("Bitter Blade", false, "blade-standard")]
+    [TestCase("Silver Sword", false, "blade-standard")]
+    [TestCase("Ravager Mace", false, "crude-melee")]
+    [TestCase("Snarling Staff", false, "energy-blade")]
+    [TestCase("Pester Bombs", true, "mortar-artillery")]
+    [TestCase("Purifier Pistols", true, "ballistic-slug")]
+    public void Match_Aof361Names(string name, bool isRanged, string expected)
+    {
+        Assert.That(WeaponEffectAssigner.Match("Nobody", name, isRanged, GameSystems.AgeOfFantasy), Is.EqualTo(expected));
+    }
+
+    [TestCase("Heavy Transonic Cannon", true)]   // Robot Legions: no keyword -> the faction default (gauss-particle)
+    [TestCase("Sgt. Carbine", true)]             // DAO Union: the faction default, as Sgt. Long Rifle was
+    public void Match_Gdf361Names_FallToTheFactionDefault(string name, bool isRanged)
+    {
+        Assert.That(WeaponEffectAssigner.Match("Nobody", name, isRanged), Is.Null);
+    }
+
     [Test]
     public void Match_RangeZeroCrossingStrike_IsABombingRun()
     {

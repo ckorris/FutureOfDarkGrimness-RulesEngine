@@ -1,5 +1,6 @@
 using System.Linq;
 using System.Text.Json;
+using FDG.Data;
 using FDG.Rules.Definitions;
 using FDG.Rules.Dispatch;
 using FDG.Rules.Dispatch.Contexts;
@@ -115,6 +116,90 @@ namespace FDG.Tests
             Assert.That(new RuleValidator().Validate(Probe(EHookID.Morale_OnPreMoraleTest,
                     new Condition.IsShootingOrCharging())).Select(v => v.MissingCapability),
                 Has.Member(typeof(IHasShootChargeTarget)), "no morale rule reads it, so the morale context does not carry it");
+        }
+
+        // --- #478: attackingClosestValidTarget ------------------------------------------------------------------
+
+        [Test]
+        public void AttackingClosestValidTarget_ReadsTheEngineDecision_OnEveryAttackHook()
+        {
+            var closest = new Condition.AttackingClosestValidTarget();
+            Assert.Multiple(() =>
+            {
+                Assert.That(Holds(closest, new HitRollModifierContext(_attacker, _target, 12f, ClosestValidTarget: true),
+                    _attacker), Is.True);
+                Assert.That(Holds(closest, new HitRollModifierContext(_attacker, _target, 12f), _attacker), Is.False,
+                    "the default: not the closest");
+                Assert.That(Holds(closest, new HitRollCompleteContext(_attacker, _target, TestDice.Faces(6), 0.5f,
+                    IsMelee: true, IsCharging: true, ClosestValidTarget: true), _attacker), Is.True, "a charge");
+                Assert.That(Holds(closest, new SaveRollCompleteContext(_attacker, _target, TestDice.Faces(1),
+                    DistanceInches: 6f, ClosestValidTarget: true), _attacker), Is.True);
+            });
+        }
+
+        [Test]
+        public void AttackingClosestValidTarget_IsNeverTrue_ForAnAttackThatIsNotAShotOrACharge()
+        {
+            // A stray flag on a strike-back or a spell context must not read as "shoots/charges the closest valid target".
+            var closest = new Condition.AttackingClosestValidTarget();
+            Assert.Multiple(() =>
+            {
+                Assert.That(Holds(closest, new HitRollModifierContext(_attacker, _target, 0.5f, IsMelee: true,
+                    ClosestValidTarget: true), _attacker), Is.False, "a strike-back");
+                Assert.That(Holds(closest, new HitRollCompleteContext(_attacker, _target, TestDice.Faces(6), 6f,
+                    IsSpell: true, ClosestValidTarget: true), _attacker), Is.False, "spell damage");
+                Assert.That(Holds(closest, new SaveRollCompleteContext(_attacker, _target, TestDice.Faces(1),
+                    IsMelee: true, ClosestValidTarget: true), _attacker), Is.False, "a strike-back's wounds");
+            });
+        }
+
+        [Test]
+        public void AttackingClosestValidTarget_RoundTrips()
+        {
+            Condition condition = new Condition.AttackingClosestValidTarget();
+            string json = JsonSerializer.Serialize(condition, RuleJson.Options);
+
+            Assert.That(json, Does.Contain("\"kind\": \"attackingClosestValidTarget\""));
+            Assert.That(JsonSerializer.Deserialize<Condition>(json, RuleJson.Options), Is.EqualTo(condition));
+        }
+
+        [TestCase(EHookID.Shooting_OnHitRollModifier)]
+        [TestCase(EHookID.Shooting_OnHitRollComplete)]
+        [TestCase(EHookID.Shooting_OnSaveRollComplete)]
+        public void TheValidator_AcceptsAttackingClosestValidTarget_OnTheAttackHooks(EHookID hook)
+        {
+            Assert.That(new RuleValidator().Validate(Probe(hook, new Condition.AttackingClosestValidTarget())), Is.Empty);
+        }
+
+        [Test]
+        public void TheValidator_RefusesAttackingClosestValidTarget_WhereNoAttackIsInFlight()
+        {
+            Assert.That(new RuleValidator().Validate(Probe(EHookID.Movement_OnMoveActionDeclared,
+                    new Condition.AttackingClosestValidTarget())).Select(v => v.MissingCapability),
+                Has.Member(typeof(IHasShootChargeTarget)));
+        }
+
+        [Test]
+        public void TheReaders_AreTheRulesWhoseConditionsHoldTheLeaf_InAnyPolarity_ThroughGrants()
+        {
+            // Brutal reads it, Enhanced Brutal reads its negation, an aura grants a reader to the unit.
+            var harness = new TestRuleHarness();
+            harness.Register(ClosestTarget361Definitions.ExtraHit());
+            harness.Register(ClosestTarget361Definitions.EnhancedExtraHit());
+            var aura = new SpecialRuleDefinition("Enhanced Brutal Aura",
+                new[]
+                {
+                    new HookEntry(EHookID.Lifecycle_OnUnitCreated, new Condition.Always(),
+                        new Effect.Aura("Enhanced Brutal"), ELifetime.UntilEndOfGame),
+                },
+                System.Array.Empty<ActivatedAbility>());
+            harness.Register(aura);
+            IUnit unit = harness.BuildUnit("P1", 1, ClosestTarget361Definitions.ExtraHit().Name);
+            ((UnitData)unit).AttachRuleDefinition(new ResolvedRule(aura.Name, aura));
+
+            Assert.That(ConditionReadership.ClosestTargetReaders(unit, harness.Resolver),
+                Is.EqualTo(new[] { "Brutal", "Enhanced Brutal" }));
+            Assert.That(ConditionReadership.ClosestTargetReaders(_attacker, harness.Resolver), Is.Empty);
         }
 
         private static SpecialRuleDefinition Probe(EHookID hook, Condition condition) => new("Probe",

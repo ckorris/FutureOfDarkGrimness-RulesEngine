@@ -280,8 +280,11 @@ namespace FDG.Stages
         /// defender as it dequeues. One-at-a-time shooting takes the same path with a single entry in
         /// flight, so there is one code path, not a mode branch.
         /// </summary>
+        /// <param name="isClosestValidTarget">#478: the chooser's decision that <paramref name="target"/> is this
+        /// weapon's closest valid target (<c>WeaponTargetStats.IsClosestValidTarget</c> of the chosen row). It rides
+        /// the queued attack, so a Declare First volley keeps the judgement made when it was aimed.</param>
         public void SetAttackWeaponAtTarget(Weapon weaponToConsume, DataBinding<UnitData> target,
-            out int weaponCount);
+            out int weaponCount, bool isClosestValidTarget = false);
 
         public ICombatMetadata ConsumeAttackIntoContext(IGameContext gameContext);
     }
@@ -362,8 +365,11 @@ namespace FDG.Stages
         // A List used as a FIFO rather than a Queue: attacks are consumed from the front, but the two
         // #276/#340 adjusters edit the one just added at the BACK, which a Queue cannot express. Never
         // more than a unit's weapon count long, so removing from index 0 is free.
-        private readonly List<(Weapon Weapon, int Count, int BurstIndex, DataBinding<UnitData>? Target)>
-            _pendingAttacks = new List<(Weapon, int, int, DataBinding<UnitData>?)>();
+        //
+        // #478: Closest is the chooser's "this is the weapon's closest valid target" for a shot (false for the melee
+        // path, which decides the charge's own fact at consumption).
+        private readonly List<(Weapon Weapon, int Count, int BurstIndex, DataBinding<UnitData>? Target, bool Closest)>
+            _pendingAttacks = new List<(Weapon, int, int, DataBinding<UnitData>?, bool)>();
 
         // #340: copies of each weapon already fired this action, for the burst index above. Keyed by the
         // pool's own representative instance (the same one SetAttackWeapon consumes and
@@ -497,13 +503,14 @@ namespace FDG.Stages
 
        
         public void SetAttackWeapon(Weapon weaponToConsume, out int weaponCount) =>
-            QueueAttack(weaponToConsume, target: null, out weaponCount);
+            QueueAttack(weaponToConsume, target: null, closest: false, out weaponCount);
 
         public void SetAttackWeaponAtTarget(Weapon weaponToConsume, DataBinding<UnitData> target,
-            out int weaponCount) =>
-            QueueAttack(weaponToConsume, target, out weaponCount);
+            out int weaponCount, bool isClosestValidTarget = false) =>
+            QueueAttack(weaponToConsume, target, isClosestValidTarget, out weaponCount);
 
-        private void QueueAttack(Weapon weaponToConsume, DataBinding<UnitData>? target, out int weaponCount)
+        private void QueueAttack(Weapon weaponToConsume, DataBinding<UnitData>? target, bool closest,
+            out int weaponCount)
         {
             if (_availableWeapons.ContainsKey(weaponToConsume) == false)
             {
@@ -515,7 +522,7 @@ namespace FDG.Stages
 
             _alreadyUsedWeapons.TryAdd(weaponToConsume, weaponCount);
 
-            _pendingAttacks.Add((weaponToConsume, weaponCount, 0, target));
+            _pendingAttacks.Add((weaponToConsume, weaponCount, 0, target, closest));
         }
 
         public void DeclineWeapon(Weapon weaponToDecline)
@@ -541,10 +548,10 @@ namespace FDG.Stages
             if (_pendingAttacks.Count == 0) return;
 
             int last = _pendingAttacks.Count - 1;
-            (Weapon weapon, int count, _, DataBinding<UnitData>? target) = _pendingAttacks[last];
+            (Weapon weapon, int count, _, DataBinding<UnitData>? target, bool closest) = _pendingAttacks[last];
 
             _copiesFiredThisAction.TryGetValue(weapon, out int alreadyFired);
-            _pendingAttacks[last] = (weapon, 1, alreadyFired, target);
+            _pendingAttacks[last] = (weapon, 1, alreadyFired, target, closest);
             _copiesFiredThisAction[weapon] = alreadyFired + 1;
             // SetAttackWeapon recorded the whole stack as used; only one copy of it is firing.
             _alreadyUsedWeapons[weapon] = alreadyFired + 1;
@@ -565,8 +572,9 @@ namespace FDG.Stages
             if (_pendingAttacks.Count == 0 || maxCount <= 0) return;
 
             int last = _pendingAttacks.Count - 1;
-            (Weapon weapon, int count, int burstIndex, DataBinding<UnitData>? target) = _pendingAttacks[last];
-            _pendingAttacks[last] = (weapon, Math.Min(count, maxCount), burstIndex, target);
+            (Weapon weapon, int count, int burstIndex, DataBinding<UnitData>? target, bool closest) =
+                _pendingAttacks[last];
+            _pendingAttacks[last] = (weapon, Math.Min(count, maxCount), burstIndex, target, closest);
         }
 
         public void ClearPendingAttacks() => _pendingAttacks.Clear();
@@ -580,7 +588,7 @@ namespace FDG.Stages
                 return false;
             }
 
-            (weapon, _, _, target) = _pendingAttacks[0];
+            (weapon, _, _, target, _) = _pendingAttacks[0];
             return true;
         }
 
@@ -649,7 +657,8 @@ namespace FDG.Stages
             }
 
             // Don't clear DefendingUnit — OfferStrikeBackStage needs it after this call.
-            (Weapon weapon, int count, int burstIndex, DataBinding<UnitData>? target) = _pendingAttacks[0];
+            (Weapon weapon, int count, int burstIndex, DataBinding<UnitData>? target, bool closestShot) =
+                _pendingAttacks[0];
             _pendingAttacks.RemoveAt(0);
 
             // #371: an attack queued with a declared target aims at THAT unit, not at whatever the last
@@ -666,7 +675,42 @@ namespace FDG.Stages
                 // #423 B1: every melee swing of this attack draws on the one Parry pool; shooting never reads it.
                 parryBudget: _isMelee ? ParryBudget : null,
                 // #470: every weapon group of this attack shares one spendable-marker decision per target.
-                markerSpends: MarkerSpends);
+                markerSpends: MarkerSpends,
+                // #478: a shot carries the chooser's decision; the charger's swing the charge's own (judged once per
+                // defender from the activation-start snapshot); a strike-back or a Countered charge has none.
+                isClosestValidTarget: _isMelee ? IsChargeAtClosestValidTarget() : closestShot);
+        }
+
+        // #478: the charge half of "the closest valid target", decided once per defender (every weapon of the charge reads
+        // the same answer) and announced in the log when the charger has a rule that reads it.
+        private (UnitID Defender, bool Closest)? _chargeClosest;
+
+        private bool IsChargeAtClosestValidTarget()
+        {
+            if (!_isCharging || _activationContext == null || DefendingUnit == default) return false;
+
+            IUnit defender = DefendingUnit.GetValue();
+            if (_chargeClosest is { } cached && cached.Defender.Equals(defender.ID)) return cached.Closest;
+
+            bool closest = ClosestValidTarget.IsClosestChargeTarget(GameContext, AttackingUnit, defender,
+                _activationContext, out string? closerEnemy);
+            _chargeClosest = (defender.ID, closest);
+
+            IReadOnlyList<string> readers = ConditionReadership.ClosestTargetReaders(AttackingUnit.GetValue(),
+                GameContext.RuleEvaluator.RuleResolver);
+            if (readers.Count > 0)
+            {
+                string who = string.Join(", ", readers);
+                string charger = AttackingUnit.GetValue().Name;
+                GameContext.Log(closest
+                    ? $"{charger} charges the closest valid target, {defender.Name} (read by {who})."
+                    : closerEnemy != null
+                        ? $"{charger} charges {defender.Name}, not the closest valid target - {closerEnemy} was nearer " +
+                          $"when the activation began (read by {who})."
+                        : $"{charger} charges {defender.Name}, which was not on the table when the activation began - " +
+                          $"not the closest valid target (read by {who}).");
+            }
+            return closest;
         }
 
         // #197 (P15): roll the Unpredictable die once per attack action, then reuse it for every weapon of

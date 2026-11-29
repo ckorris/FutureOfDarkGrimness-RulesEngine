@@ -19,11 +19,14 @@ namespace FDG.Rules.Dispatch.Contexts
     /// <param name="TerrainPieces">The table's terrain pieces, for terrain-proximity conditions (the
     /// Grounded family). Null/empty on paths that cannot supply it (AI valuation, synthetic hits); see
     /// <see cref="IHasTerrain"/>.</param>
+    /// <param name="ClosestValidTarget">#478: whether the engine judged this attack's target the closest valid one when
+    /// it was declared (<see cref="IHasShootChargeTarget.IsClosestValidTarget"/>). False by default - estimators that
+    /// cannot know never assume it.</param>
     public sealed record HitRollModifierContext(
         IUnit Attacker, IUnit Target, float DistanceInches, bool AttackerMoved = false,
         bool IsMelee = false, bool IsCharging = false, float ChargeOriginDistanceInches = 0f,
         EUnpredictableBranch UnpredictableBranch = EUnpredictableBranch.None,
-        IReadOnlyList<ITerrain>? TerrainPieces = null)
+        IReadOnlyList<ITerrain>? TerrainPieces = null, bool ClosestValidTarget = false)
         : IHookContext, IHasDistance, IHasAttackerMoved, IHasCombatKind, IHasCharging, IHasTarget,
             IHasAttackOriginDistance, IHasUnpredictableBranch, IHasTerrain, IHasShootChargeDistance,
             IHasShootChargeTarget
@@ -39,6 +42,10 @@ namespace FDG.Rules.Dispatch.Contexts
 
         // #479 follow-up: a shot, or the charger's swing (spells never fire this hook).
         public bool IsShootingOrCharging => !IsMelee || IsCharging;
+
+        // #478: the engine's "closest valid target" decision for this attack (ICombatMetadata.IsClosestValidTarget),
+        // never true for an attack that is not a shot or a charge.
+        public bool IsClosestValidTarget => ClosestValidTarget && IsShootingOrCharging;
 
         public IReadOnlyList<ITerrain> Terrain => TerrainPieces ?? Array.Empty<ITerrain>();
     }

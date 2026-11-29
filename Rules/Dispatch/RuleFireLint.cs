@@ -713,6 +713,11 @@ public static class RuleFireLint
                 // #197 misc: one terrain-populated variant for the Grounded family (not distance-gated).
                 yield return new HitRollModifierContext(attacker, defender, FarInches,
                     TerrainPieces: OriginTerrain);
+                // #478: a shot and a charge at the closest valid target, for attackingClosestValidTarget's positive arm
+                // (the Versatile "(Precision)" pick).
+                yield return new HitRollModifierContext(attacker, defender, NearInches, ClosestValidTarget: true);
+                yield return new HitRollModifierContext(attacker, defender, NearInches, IsMelee: true, IsCharging: true,
+                    ClosestValidTarget: true);
                 break;
             case EHookID.Shooting_OnHitRollComplete:
                 // chargeOrigin varies independently of the live distance: a melee swing is always resolved in
@@ -734,6 +739,11 @@ public static class RuleFireLint
                 // #197 misc: one terrain-populated variant for the Grounded family (not distance-gated).
                 yield return new HitRollCompleteContext(attacker, defender, OneOfEachFace(), FarInches,
                     TerrainPieces: OriginTerrain);
+                // #478: a shot and a charge at the closest valid target (Brutal's extra hit, Havocbound's AP, Brutal Gunner).
+                yield return new HitRollCompleteContext(attacker, defender, OneOfEachFace(), NearInches,
+                    ClosestValidTarget: true);
+                yield return new HitRollCompleteContext(attacker, defender, OneOfEachFace(), NearInches, IsMelee: true,
+                    IsCharging: true, ClosestValidTarget: true);
                 // #377 (Slayer / Melee Slayer / Ranged Slayer / Shatter / Tear): Tough-majority defender
                 // variants across the same melee/charge/distance axes, so targetMajorityHasTough-gated
                 // rules prove fireable. Actor seat only — Subject-seat entries put the BEARER in the
@@ -768,11 +778,16 @@ public static class RuleFireLint
                 yield return new SaveRollCompleteContext(attacker, defender, OneOfEachFace(),
                     IsMelee: false, IsSpell: true);
                 // #479 follow-up: the charger's swing (isShootingOrCharging's melee arm), from base contact and from far.
+                // #478: each also at the closest valid target, and a shot at it (Infected's extra wound).
                 foreach (float chargeOrigin in new[] { 0f, FarInches })
+                foreach (bool closest in new[] { false, true })
                 {
                     yield return new SaveRollCompleteContext(attacker, defender, OneOfEachFace(), IsMelee: true,
-                        DistanceInches: NearInches, ChargeOriginDistanceInches: chargeOrigin, IsCharging: true);
+                        DistanceInches: NearInches, ChargeOriginDistanceInches: chargeOrigin, IsCharging: true,
+                        ClosestValidTarget: closest);
                 }
+                yield return new SaveRollCompleteContext(attacker, defender, OneOfEachFace(), IsMelee: false,
+                    DistanceInches: NearInches, ClosestValidTarget: true);
                 // #376 (Grounded Protection): one terrain-populated variant for the terrain-proximity
                 // save-side rules (not distance-gated).
                 yield return new SaveRollCompleteContext(attacker, defender, OneOfEachFace(),

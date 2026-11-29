@@ -40,6 +40,15 @@ namespace FDG.Ai.Tactician
     /// null (the default, every other caller) reads the live token. Rides the evaluator's read-only query as an
     /// <see cref="AssumedTokens"/> overlay; the defender's real tokens are never written.
     /// </param>
+    /// <param name="IsClosestTarget">
+    /// #478 (OPR 3.6.1 "shoots/charges the closest valid target"): whether the defender is the attacker's closest valid
+    /// target for this attack - the engine's <c>ICombatMetadata.IsClosestValidTarget</c>, which the live stages decide
+    /// from the board (<c>ClosestValidTarget</c>). An estimate cannot know it without the positions of every OTHER unit,
+    /// so the default is FALSE, documented and conservative: the closest-target bonus (Brutal's extra hit, Havocbound's
+    /// AP, a Versatile pick) is never assumed, and only the Enhanced "always" complements price. Read only on a shot or
+    /// the charger's swing (a strike-back never is). The Tactician's shot memo keys on it. Callers that know pass it: the
+    /// AI ranged resolver from the request row's mark; the planner per candidate is #480's.
+    /// </param>
     public sealed record AttackContext(
         float DistanceInches,
         bool AttackerMoved = false,
@@ -48,7 +57,8 @@ namespace FDG.Ai.Tactician
         bool IsCharging = false,
         float SightFactor = 1f,
         float ChargeOriginInches = 0f,
-        bool? DefenderMoved = null);
+        bool? DefenderMoved = null,
+        bool IsClosestTarget = false);
 
     /// <summary>Expected outcome of one unit's whole attack (all weapon batches) against a defender.</summary>
     /// <param name="ExpectedCountedWounds">#442 (#431 Scourge): wounds the defender only COUNTS as having taken - for
@@ -268,9 +278,13 @@ namespace FDG.Ai.Tactician
         /// <para>#442: <paramref name="chargeOriginInches"/> is where the charge was launched from (see
         /// <see cref="AttackContext.ChargeOriginInches"/>); it reaches the charger's swings only, exactly as the engine's
         /// CombatMetadata carries it. 0 (unknown) prices no charge arm.</para>
+        /// <para>#478: <paramref name="chargeIsClosestTarget"/> - whether the defender is the charger's closest valid target
+        /// (<see cref="AttackContext.IsClosestTarget"/>); it reaches the charger's swings only, as in the engine (a Countered
+        /// charge's swings are not charging). False (the default) prices no closest-target bonus.</para>
         public static MeleeEstimate EstimateMelee(RuleEvaluator evaluator,
             DataBinding<UnitData> attacker, DataBinding<UnitData> defender, float distanceInches = 1f,
-            float chargeOriginInches = 0f, ResolvedRule? hypotheticalAttackerRule = null)
+            float chargeOriginInches = 0f, ResolvedRule? hypotheticalAttackerRule = null,
+            bool chargeIsClosestTarget = false)
         {
             var __probe = global::FDG.Ai.Tactician.Search.SearchTiming.Start();
             try
@@ -337,7 +351,8 @@ namespace FDG.Ai.Tactician
             bool defenderStrikesFirst = anyStrikeFirst && def.GetMeleeWeapons().Count > 0;
 
             var meleeContext = new AttackContext(distanceInches, IsMelee: true,
-                IsCharging: !defenderStrikesFirst, ChargeOriginInches: chargeOriginInches);
+                IsCharging: !defenderStrikesFirst, ChargeOriginInches: chargeOriginInches,
+                IsClosestTarget: chargeIsClosestTarget && !defenderStrikesFirst);
 
             // --- ResolveRavageWoundsStage mirror (#442, #434): each striker, right before its own swings, rolls its
             // auto-wound pools - Ravage at 6+, Regenerative Strength's tokens at 4+ - once per round (a striker already
@@ -470,7 +485,8 @@ namespace FDG.Ai.Tactician
             // #442: only a charging melee swing carries a launch distance (CombatActionContext reports 0 otherwise).
             float chargeOrigin = context.IsMelee && context.IsCharging ? context.ChargeOriginInches : 0f;
             var hitModContext = new HitRollModifierContext(atk, def, context.DistanceInches, context.AttackerMoved,
-                context.IsMelee, context.IsCharging, ChargeOriginDistanceInches: chargeOrigin);
+                context.IsMelee, context.IsCharging, ChargeOriginDistanceInches: chargeOrigin,
+                ClosestValidTarget: context.IsClosestTarget);
             IReadOnlyList<RuleOperation> hitModOps = Ops(carrier == null
                 ? evaluator.EvaluateAllNamed(hitModContext, assumed, attackerBatch, defenderSeat)
                 : evaluator.EvaluateAllNamed(hitModContext, assumed, attackerBatch, defenderSeat,
@@ -525,7 +541,8 @@ namespace FDG.Ai.Tactician
                 context.IsMelee, context.IsCharging, ChargeOriginDistanceInches: chargeOrigin,
                 SixesCountForSpecialRules: FatigueUtilities.SixesCountForSpecialRules(atk, context.IsMelee),
                 AttackerMoved: context.AttackerMoved,
-                HitRollNeeded: clampedHitRollNeeded);
+                HitRollNeeded: clampedHitRollNeeded,
+                ClosestValidTarget: context.IsClosestTarget);
 
             var __completeProbe = global::FDG.Ai.Tactician.Search.SearchTiming.Start();
             IReadOnlyList<RuleOperation> completeOps = Ops(carrier == null
@@ -602,7 +619,8 @@ namespace FDG.Ai.Tactician
             float wounds = ResolveSaves(evaluator, atk, def, weapon, groups, apReduction,
                 saveNet, coverBonus, context.IsMelee, notes, bonusAttacks, defenderModels, carrier,
                 context.DistanceInches, chargeOrigin, tally: tally, ignoresPositiveDefense: ignoresPositiveDefense,
-                assumed: assumed, isCharging: context.IsMelee && context.IsCharging);
+                assumed: assumed, isCharging: context.IsMelee && context.IsCharging,
+                isClosestTarget: context.IsClosestTarget);
             global::FDG.Ai.Tactician.Search.SearchTiming.Stop(global::FDG.Ai.Tactician.Search.SearchTiming.Stage.VolleySave, __saveProbe);
 
             // --- ResolveBonusMeleeAttacksStage mirror (#376 Bloodthirsty): the follow-up batch earned
@@ -626,7 +644,7 @@ namespace FDG.Ai.Tactician
                         saveNet, coverBonus, context.IsMelee, notes, defenderModels: defenderModels,
                         carrier: carrier, distanceInches: context.DistanceInches, chargeOriginInches: chargeOrigin,
                         tally: tally, ignoresPositiveDefense: ignoresPositiveDefense, assumed: assumed,
-                        isCharging: context.IsMelee && context.IsCharging);
+                        isCharging: context.IsMelee && context.IsCharging, isClosestTarget: context.IsClosestTarget);
                 }
             }
             return wounds;
@@ -641,7 +659,7 @@ namespace FDG.Ai.Tactician
             IReadOnlyList<IModel>? defenderModels = null, Weapon? carrier = null,
             float distanceInches = 0f, float chargeOriginInches = 0f, bool isSpell = false, Tally? tally = null,
             bool ignoresPositiveDefense = false, float preFailedWounds = 0f, AssumedTokens? assumed = null,
-            bool isCharging = false)
+            bool isCharging = false, bool isClosestTarget = false)
         {
             int baseDefense = HeroStatRules.GetSaveDefense(def);
             int ap = Math.Max(0, weapon.ArmorPenetration - apReduction);
@@ -684,7 +702,8 @@ namespace FDG.Ai.Tactician
             // AssignWoundsStage, so Infected / Violent / Warbound's extra wound and Knightborn / Warding's 6+ ignore
             // price on the right side of 9"/6"; a spell's wounds carry IsSpell.
             var saveContext = new SaveRollCompleteContext(atk, def, new DiceResults(combinedSaveFaces), isMelee,
-                isSpell, distanceInches, chargeOriginInches, IsCharging: isCharging);
+                isSpell, distanceInches, chargeOriginInches, IsCharging: isCharging,
+                ClosestValidTarget: isClosestTarget);
             RuleParticipant saveActor = RuleParticipant.Actor(atk, weapon);
             RuleParticipant saveSubject = RuleParticipant.Subject(def,
                 models: defenderModels ?? HeroStatRules.LivingModels(def));

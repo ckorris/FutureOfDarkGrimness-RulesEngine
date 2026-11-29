@@ -97,7 +97,9 @@ namespace FDG.Stages
                 AttackerMoved: metaData.AttackerMoved,
                 // #433: the Enhanced family's "successful unmodified hit results of 5-6" reads the same threshold the
                 // successes above were split with.
-                HitRollNeeded: hitRollNeeded);
+                HitRollNeeded: hitRollNeeded,
+                // #478: the closest-valid-target decision made when this attack was declared.
+                ClosestValidTarget: metaData.IsClosestValidTarget);
 
             // #204: the LIVE named evaluation - spends grants / narrates exactly like EvaluateAll, but also
             // pairs each op with the alias-aware rule name so the save presentation can say "+1 (Furious)",

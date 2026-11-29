@@ -63,7 +63,10 @@ namespace FDG.Ai.Tactician.Resolvers
                         request.AttackingUnit.GetValue(), target, out _, out _, includeVertical: true);
                     (float wounds, float counted, float selfWounds) = CombatMath.EstimateVolleyWithCounted(_evaluator,
                         request.AttackingUnit, stats.TargetUnit, option.Weapon, stats.modelsThatCanShoot.Count,
-                        new AttackContext(attackDistance, AttackerMoved: moved, DefenderInCover: stats.HasCover),
+                        // #478: the row carries the engine's own closest-valid-target decision - the one the stage will
+                        // apply if this row is chosen - so the pick prices Brutal / Havocbound / a Versatile pick exactly.
+                        new AttackContext(attackDistance, AttackerMoved: moved, DefenderInCover: stats.HasCover,
+                            IsClosestTarget: stats.IsClosestValidTarget),
                         new List<string>());
 
                     float remaining = Math.Max(1f, target.RemainingWounds);

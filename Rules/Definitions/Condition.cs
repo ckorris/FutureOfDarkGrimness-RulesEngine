@@ -72,6 +72,8 @@ namespace FDG.Rules.Definitions;
 [JsonDerivedType(typeof(AttackedFromOver), "attackedFromOver")]
 // #479 follow-up: "shooting/charging" as a fact of the attack, not as "launched from over 0 inches".
 [JsonDerivedType(typeof(IsShootingOrCharging), "isShootingOrCharging")]
+// #478: OPR 3.6.1's offensive army-wide family, "when this model shoots/charges the closest valid target".
+[JsonDerivedType(typeof(AttackingClosestValidTarget), "attackingClosestValidTarget")]
 // #435: OPR 3.6 AoF Banner's "+1 to Morale Test rolls triggered by shooting/melee".
 [JsonDerivedType(typeof(MoraleTestFromShootingOrMelee), "moraleTestFromShootingOrMelee")]
 public abstract record Condition
@@ -494,6 +496,25 @@ public abstract record Condition
     public sealed record IsShootingOrCharging : CapabilityCondition<IHasShootChargeTarget>
     {
         protected override bool EvaluateCore(IHasShootChargeTarget context) => context.IsShootingOrCharging;
+    }
+
+    /// <summary>
+    /// #478 (seat-agnostic; authored on Actor-seat entries): true when the attack in flight is a shot or a charge whose
+    /// target the engine judged the CLOSEST VALID one (<see cref="IHasShootChargeTarget.IsClosestValidTarget"/>). OPR
+    /// 3.6.1's offensive army-wide rules: "When this model shoots/charges the closest valid target, ..." (Brutal, Devout,
+    /// Ferocious, Lucky; Destroyer, Infected, Violent, Warbound; Havocbound, Piercing Warrior; the Versatile Warrior /
+    /// Vinci Tech / Watchborn picks) and, with <c>not(isMelee)</c>, "When this model shoots the closest valid target"
+    /// (Brutal Gunner, Targeting Visor, Buccaneer). JSON <c>{"kind": "attackingClosestValidTarget"}</c>.
+    /// <para>
+    /// No rule context carries table state, so "closest" is never computed here: it is decided where the target is
+    /// declared and carried on the context (the capability's summary has the two definitions). False for a strike-back,
+    /// a non-charge melee swing, spell damage, an ability's hits, and any estimate that does not know. It replaced
+    /// <see cref="AttackingFromOver"/> {9, 6} in the 3.6.1 data; that kind stays for 3.6.0 armies.
+    /// </para>
+    /// </summary>
+    public sealed record AttackingClosestValidTarget : CapabilityCondition<IHasShootChargeTarget>
+    {
+        protected override bool EvaluateCore(IHasShootChargeTarget context) => context.IsClosestValidTarget;
     }
 
     /// <summary>

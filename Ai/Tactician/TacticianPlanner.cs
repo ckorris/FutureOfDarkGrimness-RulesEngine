@@ -101,9 +101,12 @@ namespace FDG.Ai.Tactician
         // actually consulted bracket the distance it ran at (DistanceThresholdProbe).
         private readonly Dictionary<ShotKey, List<ShotInterval>> _shotEstimates = new();
 
+        // #478: IsClosestTarget is part of the key - the closest-target arms (Brutal's extra hit, Havocbound's AP ...) read
+        // it, and it is not a distance, so DistanceThresholdProbe's intervals cannot see it. Every planner caller passes
+        // the AttackContext default (false) today; #480 computes it per candidate.
         private readonly record struct ShotKey(DataReference Enemy, bool Incoming, bool AttackerMoved,
             bool DefenderInCover, bool IsMelee, bool IsCharging, float SightFactor, float ChargeOriginInches,
-            bool? DefenderMoved);
+            bool? DefenderMoved, bool IsClosestTarget);
 
         private readonly record struct ShotInterval(float Low, float High, AttackEstimate Estimate);
 
@@ -1804,7 +1807,7 @@ namespace FDG.Ai.Tactician
             float distance = context.DistanceInches;
             var key = new ShotKey(enemyBinding.Reference, incoming, context.AttackerMoved, context.DefenderInCover,
                 context.IsMelee, context.IsCharging, context.SightFactor, context.ChargeOriginInches,
-                context.DefenderMoved);
+                context.DefenderMoved, context.IsClosestTarget);
             if (!_shotEstimates.TryGetValue(key, out List<ShotInterval>? intervals))
                 _shotEstimates[key] = intervals = new List<ShotInterval>(4);
             foreach (ShotInterval interval in intervals)

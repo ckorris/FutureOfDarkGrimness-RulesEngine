@@ -40,6 +40,16 @@ namespace FDG
         /// weapon; drives spell-facet save-side rules (Resistance's ignore-on-2+).</summary>
         public bool IsSpell { get; }
 
+        /// <summary>
+        /// #478 (OPR 3.6.1 "shoots/charges the closest valid target"): whether this attack's target was judged the
+        /// closest valid one when it was declared - <c>ChooseRangedAttackStage</c> per weapon for a shot (the row's
+        /// <c>WeaponTargetStats.IsClosestValidTarget</c>, carried through the pending-attack queue), and
+        /// <c>CombatActionContext</c> from the activation-start snapshot for the charger's swing. Fills
+        /// <c>IHasShootChargeTarget.IsClosestValidTarget</c> on the hit/save contexts. False (the default) for every
+        /// other attack: strike-backs, Impact, abilities, spells, the Combat Calculator.
+        /// </summary>
+        public bool IsClosestValidTarget => false;
+
         /// <summary>#197 (P15): the Unpredictable die rolled once for this whole attack action (1-3 -> AP(+1),
         /// 4-6 -> +1 to hit; <see cref="EUnpredictableBranch.None"/> when no Unpredictable rule applies).
         /// Fills <c>IHasUnpredictableBranch</c> on the hit/save contexts so both the +1-hit hook (72) and the
@@ -101,6 +111,8 @@ namespace FDG
 
         public bool IsSpell { get; private set; }
 
+        public bool IsClosestValidTarget { get; private set; }
+
         public EUnpredictableBranch UnpredictableBranch { get; private set; }
 
         public int BurstShotIndex { get; private set; }
@@ -121,7 +133,8 @@ namespace FDG
             float chargeOriginDistanceInches = 0f,
             EUnpredictableBranch unpredictableBranch = EUnpredictableBranch.None,
             int burstShotIndex = 0, bool isBonusAttack = false, float? attackCountOverride = null,
-            ParryBudget? parryBudget = null, MarkerSpendLedger? markerSpends = null)
+            ParryBudget? parryBudget = null, MarkerSpendLedger? markerSpends = null,
+            bool isClosestValidTarget = false)
         {
             GameContext = gameContext;
             AttackingUnit = attackingUnit;
@@ -139,6 +152,7 @@ namespace FDG
             AttackCountOverride = attackCountOverride;
             ParryBudget = parryBudget;
             MarkerSpends = markerSpends;
+            IsClosestValidTarget = isClosestValidTarget;
         }
 
         public void AddResult<TResult>(TResult result)

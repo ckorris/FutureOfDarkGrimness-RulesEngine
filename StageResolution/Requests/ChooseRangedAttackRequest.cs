@@ -85,11 +85,20 @@ namespace FDG.StageResolution.Requests
         /// </summary>
         public bool AttackerMoved { get; }
 
+        /// <summary>
+        /// #478: the attacker's rules that read "shoots/charges the closest valid target" (OPR 3.6.1 Brutal, Havocbound,
+        /// Versatile Warrior, Brutal Gunner ... and their Enhanced complements), comma-joined for display, or null when no
+        /// rule of the unit cares - in which case resolvers say nothing about closeness. Each row's
+        /// <see cref="WeaponTargetStats.IsClosestValidTarget"/> carries the engine's decision; this only names who reads it.
+        /// </summary>
+        public string? ClosestTargetReaders { get; }
+
         [JsonConstructor]
         public ChooseRangedAttackRequest(PlayerID targetPlayerID, TaskID taskID, string taskName,
             DataBinding<UnitData> attackingUnit, List<WeaponOption> weaponOptions, bool allowCancel = true,
             DataBinding<UnitData>? previousTarget = null, bool allowStopShooting = false,
-            bool declareFirst = false, List<DeclaredShot>? declarations = null, bool attackerMoved = false)
+            bool declareFirst = false, List<DeclaredShot>? declarations = null, bool attackerMoved = false,
+            string? closestTargetReaders = null)
         {
             TargetPlayerID = targetPlayerID;
             TaskID = taskID;
@@ -102,12 +111,14 @@ namespace FDG.StageResolution.Requests
             DeclareFirst = declareFirst;
             Declarations = declarations ?? new List<DeclaredShot>();
             AttackerMoved = attackerMoved;
+            ClosestTargetReaders = closestTargetReaders;
         }
 
         public ChooseRangedAttackRequest(PlayerID targetPlayerID, string taskName,
             DataBinding<UnitData> attackingUnit, List<WeaponOption> weaponOptions, bool allowCancel = true,
             DataBinding<UnitData>? previousTarget = null, bool allowStopShooting = false,
-            bool declareFirst = false, List<DeclaredShot>? declarations = null, bool attackerMoved = false)
+            bool declareFirst = false, List<DeclaredShot>? declarations = null, bool attackerMoved = false,
+            string? closestTargetReaders = null)
         {
             TargetPlayerID = targetPlayerID;
             TaskID = new TaskID(Guid.NewGuid());
@@ -120,6 +131,7 @@ namespace FDG.StageResolution.Requests
             DeclareFirst = declareFirst;
             Declarations = declarations ?? new List<DeclaredShot>();
             AttackerMoved = attackerMoved;
+            ClosestTargetReaders = closestTargetReaders;
         }
 
         public Task<CancellableResult<RangedAttackChoice>> Resolve(CancellableResult<RangedAttackChoice> resolution)
@@ -194,10 +206,15 @@ namespace FDG.StageResolution.Requests
         /// request per the #325 doctrine - a resolver cannot fold rules. 0 means unstamped (the weapon
         /// had no living carrier to price); resolvers should treat 0, or a value equal to the weapon's
         /// base range, as "unmodified" and only then draw a +N"/-N" indicator.</param>
+        /// <param name="IsClosestValidTarget">#478 (OPR 3.6.1 "shoots the closest valid target"): the engine's decision
+        /// that THIS weapon's closest offered target is this row's (ties included) - computed once by
+        /// <c>ClosestValidTarget.MarkShootingRows</c> after every gate, and read back by the stage when this row is
+        /// chosen, so what the chooser shows and what the rules apply are the same value. False on an unselectable row
+        /// or one with no shooters.</param>
         public record WeaponTargetStats(DataBinding<UnitData> TargetUnit, HashSet<DataBinding<ModelData>> modelsThatCanShoot,
             HashSet<DataBinding<ModelData>> modelsWithWeaponThatCannotShoot, bool HasCover = false,
             string? UnselectableReason = null, AttackForecast? Forecast = null,
-            float EffectiveRangeInches = 0f);
+            float EffectiveRangeInches = 0f, bool IsClosestValidTarget = false);
 
         /// <summary>
         /// #325: what the dice will actually ask for if this weapon fires at this target - the numbers a

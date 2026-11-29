@@ -65,8 +65,11 @@ namespace FDG.Stages
 
                     option.WeaponTargetStats[i] = stats with
                     {
+                        // #478: the row's closest-valid-target mark (stamped just before this by the stage), so a
+                        // Versatile pick's +1 to hit or Havocbound's AP prices on exactly the rows the rules will grant it.
                         Forecast = Compute(gameContext, attackingUnit, option.Weapon, stats.TargetUnit,
-                            stats.HasCover, option.IgnoresCover, attackerMoved) with
+                            stats.HasCover, option.IgnoresCover, attackerMoved,
+                            isClosestValidTarget: stats.IsClosestValidTarget) with
                         {
                             AttacksFiring = firing,
                             AttacksPotential = potential,
@@ -82,9 +85,12 @@ namespace FDG.Stages
         /// computed both through the stages' own queries). Public for tests and for any later
         /// hypothetical-position caller (the CombatMath AttackContext pattern).
         /// </summary>
+        /// <param name="isClosestValidTarget">#478: whether this target is the weapon's closest valid one - the row's
+        /// <c>WeaponTargetStats.IsClosestValidTarget</c> (false for a hypothetical caller that does not know: the
+        /// closest-target bonus is then not priced).</param>
         public static AttackForecast Compute(IGameContext gameContext, DataBinding<UnitData> attackingUnit,
             Weapon weapon, DataBinding<UnitData> targetUnit, bool hasCover, bool ignoresCover,
-            bool attackerMoved)
+            bool attackerMoved, bool isClosestValidTarget = false)
         {
             UnitData attacker = attackingUnit.GetValue();
             UnitData defender = targetUnit.GetValue();
@@ -101,7 +107,8 @@ namespace FDG.Stages
             IReadOnlyList<(RuleOperation Op, string RuleName)> hitNamed =
                 gameContext.RuleEvaluator.EvaluateAllNamed(
                     new HitRollModifierContext(attacker, defender, distance,
-                        AttackerMoved: attackerMoved, TerrainPieces: terrain),
+                        AttackerMoved: attackerMoved, TerrainPieces: terrain,
+                        ClosestValidTarget: isClosestValidTarget),
                     actor, subject);
             List<RuleOperation> hitOps = hitNamed.Select(n => n.Op).ToList();
 
@@ -139,7 +146,8 @@ namespace FDG.Stages
                             isMelee: false),
                         AttackerMoved: attackerMoved,
                         // #433: parity with the stage; an empty histogram has no 5s to gate anyway.
-                        HitRollNeeded: DiceUtilities.ClampSuccessRollNeeded(hitNeeded)),
+                        HitRollNeeded: DiceUtilities.ClampSuccessRollNeeded(hitNeeded),
+                        ClosestValidTarget: isClosestValidTarget),
                     actor, subject);
             List<RuleOperation> completeOps = completeNamed.Select(n => n.Op).ToList();
 

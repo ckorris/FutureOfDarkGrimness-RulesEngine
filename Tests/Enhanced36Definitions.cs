@@ -13,6 +13,9 @@ namespace FDG.Tests
     // #479: Shrink and the defensive / morale C complements (MinusHit, PlusDefense, Ward, Morale) are now the LEGACY
     // 3.6.0 copies (complements of the 9"/6" gate; Shrink a second stacked -4"/-2") - what the bundled books embed until
     // #481 and 3.6.0 armies keep. The 3.6.1 shipped shapes are NotMoved361Definitions.Enhanced*.
+    // #478: so are the offensive C complements (ExtraHit, ApPlusOne, ExtraWound, the picks - not(attackingFromOver)) and
+    // the Targeting Visor family's +1 to hit (whose base 3.6.1 turned into Brutal Gunner's extra hit; Precision Marksman
+    // left the books). The 3.6.1 shipped shapes are ClosestTarget361Definitions.Enhanced*.
     //
     // Every entry is gated on the bearer having X (Condition.UnitHasRule, which since #433 reads the unit list, grant
     // tokens, living models and their weapons), so an Enhanced rule without its base is inert.

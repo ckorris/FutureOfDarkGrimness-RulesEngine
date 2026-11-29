@@ -33,10 +33,12 @@ namespace FDG.Rules.Dispatch.Contexts
     /// hit contexts. Read only through <see cref="IsShootingOrCharging"/>: <see cref="ChargeDistanceInches"/> keeps its
     /// 3.6.0 reading (a recorded origin is the charge) so the legacy <c>attackedFromOver {9, 6}</c> copies evaluate as
     /// they always did.</param>
+    /// <param name="ClosestValidTarget">#478: whether the engine judged this attack's target the closest valid one
+    /// (<see cref="IHasShootChargeTarget.IsClosestValidTarget"/>). False by default.</param>
     public sealed record SaveRollCompleteContext(
         IUnit Attacker, IUnit Defender, IDiceResults UnmodifiedSaveRolls, bool IsMelee = false,
         bool IsSpell = false, float DistanceInches = 0f, float ChargeOriginDistanceInches = 0f,
-        IReadOnlyList<ITerrain>? TerrainPieces = null, bool IsCharging = false)
+        IReadOnlyList<ITerrain>? TerrainPieces = null, bool IsCharging = false, bool ClosestValidTarget = false)
         : IHookContext, IHasTarget, IHasUnmodifiedSaveRolls, IHasCombatKind, IHasIsSpell, IHasDistance,
             IHasAttackOriginDistance, IHasTerrain, IHasShootChargeDistance, IHasShootChargeTarget
     {
@@ -67,6 +69,9 @@ namespace FDG.Rules.Dispatch.Contexts
         // #479 follow-up: a shot (not spell damage), or the charger's swing - a charge from base contact included, which
         // the "origin > 0" reading above cannot see.
         public bool IsShootingOrCharging => IsMelee ? IsCharging : !IsSpell;
+
+        // #478: the engine's "closest valid target" decision for this attack, never true for a strike-back or a spell.
+        public bool IsClosestValidTarget => ClosestValidTarget && IsShootingOrCharging;
 
         public IReadOnlyList<ITerrain> Terrain => TerrainPieces ?? Array.Empty<ITerrain>();
     }

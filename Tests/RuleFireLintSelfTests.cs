@@ -53,6 +53,25 @@ namespace FDG.Tests
             }
         }
 
+        // #478: the 3.6.1 closest-target family and its Enhanced complements - the lint seeds shots and charges at the
+        // closest valid target (without them every base rule here would look unfireable).
+        [Test]
+        public void ClosestTargetFamily_LintsClean()
+        {
+            foreach (SpecialRuleDefinition rule in new[]
+                     {
+                         ClosestTarget361Definitions.ExtraHit(), ClosestTarget361Definitions.ApPlusOne(),
+                         ClosestTarget361Definitions.ExtraWound(), ClosestTarget361Definitions.PickPiercing(),
+                         ClosestTarget361Definitions.PickPrecision(), ClosestTarget361Definitions.Gunner(),
+                         ClosestTarget361Definitions.EnhancedExtraHit(), ClosestTarget361Definitions.EnhancedApPlusOne(),
+                         ClosestTarget361Definitions.EnhancedExtraWound(), ClosestTarget361Definitions.EnhancedPick(),
+                         ClosestTarget361Definitions.EnhancedGunner(),
+                     })
+            {
+                Assert.That(RuleFireLint.Check(rule), Is.Empty, rule.Name);
+            }
+        }
+
         [Test]
         public void MarkerRule_WithNoEntries_IsFlagged()
         {

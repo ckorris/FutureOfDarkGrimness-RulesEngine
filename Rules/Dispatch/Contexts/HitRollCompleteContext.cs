@@ -41,6 +41,8 @@ namespace FDG.Rules.Dispatch.Contexts
     /// "extra attacks on successful unmodified hit results of 5-6"). 0 (the default) means no threshold: every rolled
     /// die is a hit - the synthetic-hit pipeline's dice are hits by construction, and a forecast's empty histogram has
     /// nothing to gate. Every live hit roll (RollToHitStage, the AI's CombatMath) passes its real threshold.</param>
+    /// <param name="ClosestValidTarget">#478: whether the engine judged this attack's target the closest valid one
+    /// (<see cref="IHasShootChargeTarget.IsClosestValidTarget"/>). False by default.</param>
     public sealed record HitRollCompleteContext(
         IUnit Attacker, IUnit Target, IDiceResults UnmodifiedHitRolls,
         float DistanceInches = 0f, bool IsMelee = false, bool IsCharging = false, bool IsSpell = false,
@@ -49,7 +51,8 @@ namespace FDG.Rules.Dispatch.Contexts
         IReadOnlyList<ITerrain>? TerrainPieces = null,
         bool SixesCountForSpecialRules = true,
         bool AttackerMoved = false,
-        int HitRollNeeded = 0)
+        int HitRollNeeded = 0,
+        bool ClosestValidTarget = false)
         : IHookContext, IHasUnmodifiedHitRolls, IHasDistance, IHasCombatKind, IHasCharging, IHasTarget,
             IHasIsSpell, IHasAttackOriginDistance, IHasUnpredictableBranch, IHasTerrain, IHasShootChargeDistance,
             IHasAttackerMoved, IHasHitRollNeeded, IHasShootChargeTarget
@@ -68,6 +71,9 @@ namespace FDG.Rules.Dispatch.Contexts
 
         // #479 follow-up: a shot (not spell damage), or the charger's swing.
         public bool IsShootingOrCharging => IsMelee ? IsCharging : !IsSpell;
+
+        // #478: the engine's "closest valid target" decision for this attack, never true for a strike-back or a spell.
+        public bool IsClosestValidTarget => ClosestValidTarget && IsShootingOrCharging;
 
         public IReadOnlyList<ITerrain> Terrain => TerrainPieces ?? Array.Empty<ITerrain>();
 

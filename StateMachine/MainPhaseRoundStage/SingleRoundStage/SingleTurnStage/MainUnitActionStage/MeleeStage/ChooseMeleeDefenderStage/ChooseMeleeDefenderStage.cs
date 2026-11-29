@@ -95,7 +95,8 @@ namespace FDG.Stages
 
                 for (int i = validDefenders.Count - 1; i >= 0; i--)
                 {
-                    if (distances[validDefenders[i].Option] > closest + 0.001f)
+                    // #478: the shared tie tolerance (the same 0.001"); Instinctive keeps its live 2D measure (#478 D4).
+                    if (distances[validDefenders[i].Option] > closest + ClosestValidTarget.TieToleranceInches)
                     {
                         invalidDefenders.Add(new CancellableSelectionRequest<UnitData>.InvalidOption(
                             validDefenders[i].Option, validDefenders[i].Name,

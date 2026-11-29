@@ -122,14 +122,25 @@ namespace FDG.Stages
             List<WeaponOption> weaponOptions = BuildWeaponOptions(context.AttackingUnit, context.AvailableWeapons,
                 context.GameContext, terrainSnapshot, context.AttackedDefenderRefs, context.AttackerMoved);
 
+            ApplyTargetGating(weaponOptions, context.AttackingUnit, context.GameContext,
+                context.MarkedTargetsOnly);
+
+            // #478 (OPR 3.6.1 "shoots the closest valid target"): mark, per weapon, the closest of the rows the request
+            // is about to OFFER - after every gate above, so "valid" is exactly what the player may pick. The chosen
+            // row's mark is what the attack carries (below), so the chooser and the rules read one value.
+            ClosestValidTarget.MarkShootingRows(weaponOptions, context.AttackingUnit.GetValue());
+
             // #325: price every fireable row BEFORE the request goes out - the resolvers cannot (weapon
             // rules never cross the wire). Here and not in BuildWeaponOptions, because HasAnyFireableTarget
-            // reuses the builder every time the action menu opens and only needs the boolean.
+            // reuses the builder every time the action menu opens and only needs the boolean. #478: after the
+            // closest-target marks, which the forecast reads (a Versatile pick's +1 to hit, Havocbound's AP).
             ShootingForecast.Attach(weaponOptions, context.AttackingUnit, context.GameContext,
                 context.AttackerMoved);
 
-            ApplyTargetGating(weaponOptions, context.AttackingUnit, context.GameContext,
-                context.MarkedTargetsOnly);
+            // #478: who reads the mark - named on the request (resolvers show "closest" only for such a unit) and in
+            // the log line when a weapon is aimed.
+            IReadOnlyList<string> closestReaders = Rules.Dispatch.ConditionReadership.ClosestTargetReaders(
+                context.AttackingUnit.GetValue(), GameContext.RuleEvaluator.RuleResolver);
 
             if (!HasAnyFireableOption(weaponOptions))
             {
@@ -188,7 +199,8 @@ namespace FDG.Stages
                     : new List<DeclaredShot>(),
                 // #479: the move ACTION fact the hit stages read, so a resolver need not infer it from MovedThisRound
                 // (which a free move now stamps too).
-                attackerMoved: context.AttackerMoved);
+                attackerMoved: context.AttackerMoved,
+                closestTargetReaders: closestReaders.Count > 0 ? string.Join(", ", closestReaders) : null);
 
             CancellableResult<RangedAttackChoice> attackResult = await context.PlayerRequester()
                 .RequestDecision<ChooseRangedAttackRequest, CancellableResult<RangedAttackChoice>>(chooseWeaponRequest);
@@ -260,10 +272,21 @@ namespace FDG.Stages
             // #371: the queued attack remembers what it was aimed at, so several declarations can sit in
             // the queue pointed at different units and each still fires at its own. SetDefender stays for
             // both modes - it is what the NEXT offer reads for "start aimed where the last one fired".
-            context.SetAttackWeaponAtTarget(chosenWeapon, targetUnit, out int weaponCount);
+            // #478: the chosen row's closest-valid-target mark rides the queued attack to the hit / save hooks.
+            bool closestValidTarget = IsChosenRowClosest(weaponOptions, chosenWeapon, targetUnit,
+                out string? closestTargetName);
+            context.SetAttackWeaponAtTarget(chosenWeapon, targetUnit, out int weaponCount, closestValidTarget);
             context.SetDefender(targetUnit);
             context.RegisterAttackedDefender(targetUnit);
             GameContext.Log($"Chose weapon: {chosenWeapon.Name}. Count: {weaponCount}.");
+            if (closestReaders.Count > 0)
+            {
+                string who = string.Join(", ", closestReaders);
+                GameContext.Log(closestValidTarget
+                    ? $"{chosenWeapon.Name} at {targetUnit.GetValue().Name}: the closest valid target (read by {who})."
+                    : $"{chosenWeapon.Name} at {targetUnit.GetValue().Name}: not the closest valid target - " +
+                      $"{closestTargetName ?? "another unit"} is nearer (read by {who}).");
+            }
 
             // #340: a weapon whose attack re-scopes to a single chosen model (Takedown / Sniper) is aimed
             // ONE COPY AT A TIME - each rifle picks its own target UNIT as well as its own victim model.
@@ -336,6 +359,25 @@ namespace FDG.Stages
 
             await OnChoseWeapon.Activate(context);
             return EOfferOutcome.Routed;
+        }
+
+        /// <summary>
+        /// #478: the chosen (weapon, target) row's closest-valid-target mark, read from the stage's OWN option list (never
+        /// from a reply, which a remote player deserialized), and the name of that weapon's closest target for the log.
+        /// Matched by weapon PROFILE, as <see cref="CountEligibleCopies"/> does.
+        /// </summary>
+        internal static bool IsChosenRowClosest(List<WeaponOption> weaponOptions, Weapon chosenWeapon,
+            DataBinding<UnitData> targetUnit, out string? closestTargetName)
+        {
+            closestTargetName = null;
+            string chosenKey = WeaponProfileKey.For(chosenWeapon);
+            WeaponOption? option = weaponOptions.FirstOrDefault(o => WeaponProfileKey.For(o.Weapon) == chosenKey);
+            if (option == null) return false;
+
+            WeaponTargetStats? closestRow = option.WeaponTargetStats.FirstOrDefault(s => s.IsClosestValidTarget);
+            closestTargetName = closestRow?.TargetUnit.GetValue().Name;
+            return option.WeaponTargetStats.Any(s => s.IsClosestValidTarget
+                && s.TargetUnit.Reference.Equals(targetUnit.Reference));
         }
 
         /// <summary>
@@ -442,7 +484,8 @@ namespace FDG.Stages
                     // Rows that are already unselectable keep their more specific reason, and rows with no
                     // shooters are unfireable anyway - overwriting either would tell the player the wrong why.
                     if (stats.UnselectableReason != null || stats.modelsThatCanShoot.Count == 0) continue;
-                    if (distanceByTarget[stats.TargetUnit.Reference] > closest + 0.001f)
+                    // #478: the shared tie tolerance (the same 0.001"); Instinctive keeps its 2D measure (#478 D4).
+                    if (distanceByTarget[stats.TargetUnit.Reference] > closest + ClosestValidTarget.TieToleranceInches)
                     {
                         option.WeaponTargetStats[i] = stats with
                         {

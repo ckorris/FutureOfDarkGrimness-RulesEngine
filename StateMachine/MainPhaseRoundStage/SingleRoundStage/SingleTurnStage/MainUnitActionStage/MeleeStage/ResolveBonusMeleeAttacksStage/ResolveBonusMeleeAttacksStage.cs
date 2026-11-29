@@ -66,7 +66,9 @@ namespace FDG.Stages
                 unpredictableBranch: contextSelf.UnpredictableBranch,
                 isBonusAttack: true, attackCountOverride: _attackCount,
                 // #423 B1: the follow-up is the same attack, so it draws on the same Parry pool.
-                parryBudget: contextSelf.ParryBudget);
+                parryBudget: contextSelf.ParryBudget,
+                // #478: and it is aimed at the same target, so it keeps the closest-valid-target decision.
+                isClosestValidTarget: contextSelf.IsClosestValidTarget);
 
             // Melee runs no cover check but the shared DetermineSaveRollsNeededStage still reads
             // CoverCheckResults - seed a zero bonus, as SwingMeleeWeaponStage does.

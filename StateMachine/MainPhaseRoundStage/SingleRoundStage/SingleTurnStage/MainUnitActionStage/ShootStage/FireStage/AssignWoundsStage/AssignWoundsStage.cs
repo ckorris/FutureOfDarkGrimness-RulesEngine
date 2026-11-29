@@ -51,7 +51,9 @@ namespace FDG.Stages
                     // #376 (Grounded Protection): terrain-proximity save-side rules read the live layout.
                     GameContext.TableState.Terrain.Objects.ToList(),
                     // #479 follow-up: the charger's swing, for "shooting/charging" (isShootingOrCharging).
-                    IsCharging: metaData.IsCharging),
+                    IsCharging: metaData.IsCharging,
+                    // #478: the closest-valid-target decision made when this attack was declared.
+                    ClosestValidTarget: metaData.IsClosestValidTarget),
                 RuleParticipant.Actor(attacker, metaData.WeaponType),
                 // #183: the defender's living models surface a joined hero's relocated wound-ignore rules
                 // (Regeneration/Resistance/Protected), gated by MostModelsHaveThisRule - so a sole-surviving

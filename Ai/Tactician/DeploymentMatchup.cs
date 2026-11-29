@@ -69,14 +69,19 @@ namespace FDG.Ai.Tactician
         private static float OutputValue(RuleEvaluator evaluator,
             DataBinding<UnitData> attacker, DataBinding<UnitData> defender)
         {
+            // #480 (OPR 3.6.1 "shoots/charges the closest valid target"): a matchup is "deploy opposite that enemy", so
+            // the enemy faced is priced as the closest valid target - Brutal / Havocbound / a Versatile pick count, their
+            // Enhanced "always" arms then price once either way. No positions exist yet to judge it otherwise.
             float best = ValueFraction(CombatMath.EstimateShooting(evaluator, attacker, defender,
-                new AttackContext(EngagementRangeInches, AttackerMoved: true)).ExpectedWounds, defender.GetValue());
+                new AttackContext(EngagementRangeInches, AttackerMoved: true, IsClosestTarget: true)).ExpectedWounds,
+                defender.GetValue());
             // #355: an impact-only charger has no melee weapon but real melee output, and CombatMath's
             // melee estimate already includes its impact wounds.
             if (ChargeContactRules.CanFightInMelee(attacker.GetValue()))
             {
                 best = Math.Max(best, ValueFraction(
-                    CombatMath.EstimateMelee(evaluator, attacker, defender).AttackerAttack.ExpectedWounds,
+                    CombatMath.EstimateMelee(evaluator, attacker, defender, chargeIsClosestTarget: true)
+                        .AttackerAttack.ExpectedWounds,
                     defender.GetValue()));
             }
             return best;

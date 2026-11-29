@@ -1,5 +1,4 @@
 using System;
-using System.Reflection;
 using FDG.Ai.Tactician;
 using FDG.Data;
 using FDG.Rules.Definitions;
@@ -11,8 +10,8 @@ namespace FDG.Tests
     // #478 - what the estimators know about "the closest valid target". An estimate cannot see the other units, so
     // CombatMath takes the fact as an explicit input, AttackContext.IsClosestTarget, defaulting to FALSE (the bonus is
     // never assumed) - and the Tactician's shot memo must key on it, because DistanceThresholdProbe's intervals only
-    // cover distances. Wiring a real value per candidate into the planner, the Calculator tick and the forecast's
-    // closest marker are #480's (the item file lists them); these pin the seam they will use.
+    // cover distances. #480 wired real values per candidate (Ai361PlannerSeamTests), the Calculator tick and the defender
+    // chooser's mark; these pin the seam itself.
     [TestFixture]
     public class ClosestTarget361AiSeamTests
     {
@@ -71,16 +70,9 @@ namespace FDG.Tests
             Assert.That(closest, Is.GreaterThan(plain + 0.0001f));
         }
 
-        [Test]
-        public void TheTacticianShotMemo_KeysOnTheClosestTargetInput()
-        {
-            // The interval memo (#474) reuses an estimate for every distance between two thresholds; a closest-target
-            // arm is not a distance, so the key itself must carry it or a cached volley would answer for the other value.
-            Type? key = typeof(TacticianPlanner).GetNestedType("ShotKey", BindingFlags.NonPublic);
-            Assert.That(key, Is.Not.Null);
-            Assert.That(key!.GetProperty("IsClosestTarget"), Is.Not.Null,
-                "ShotKey must include AttackContext.IsClosestTarget");
-        }
+        // (#478 correction 0c / #480: the reflection-only "TheTacticianShotMemo_KeysOnTheClosestTargetInput" was replaced by
+        // Ai361PlannerSeamTests.TheShotMemo_KeysOnTheClosestTargetFact_ASharedPlannerScoresAsAFreshOne, which scores two
+        // endpoints that differ ONLY in the closest-target fact on a shared and a fresh planner - it fails on a stale memo.)
 
         private float Wounds(DataBinding<UnitData> attacker, DataBinding<UnitData> defender, AttackContext context) =>
             CombatMath.EstimateShooting(_evaluator, attacker, defender, context).ExpectedWounds;

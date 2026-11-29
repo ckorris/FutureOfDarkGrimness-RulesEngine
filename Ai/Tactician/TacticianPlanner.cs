@@ -74,12 +74,16 @@ namespace FDG.Ai.Tactician
         private readonly Dictionary<DataReference, MeleeEstimate> _meleeSelfVsEnemy = new();
         private readonly Dictionary<DataReference, float> _meleeResult = new(); // #474 phase 3a
         private readonly Dictionary<DataReference, List<(float Low, float High, float Pass)>> _shotMoralePass = new(); // 3c
-        private readonly List<(float Low, float High, float Pass)> _ownChargedPass = new(2); // 3b
+        // #474 phase 3b; #480: keyed by the moved assumption too (our own move switches Hive Bond-style +1 off).
+        private readonly Dictionary<int, List<(float Low, float High, float Pass)>> _ownChargedPass = new(); // key: null / true / false = 0 / 1 / 2
         // #442: the enemy's charge into us is keyed by its launch distance too (half-inch buckets), because the
         // "charged from over 6"" arms (a Changebound defender, a Ferocious charger) depend on where the endpoint is.
         // #474: an interval memo like _shotEstimates - the charge-origin distance is read only through threshold
         // comparisons ("charged from over 6 inches"), so one estimate answers for the whole span between two.
-        private readonly Dictionary<DataReference, List<MeleeInterval>> _meleeEnemyVsSelf = new();
+        // #480: and by whether we would be that enemy's closest valid target (its Brutal / Havocbound ... arms) and by
+        // our hypothetical moved state (our Guarded / Changebound ... arms) - both depend on the candidate, not the enemy.
+        private readonly Dictionary<(DataReference Enemy, bool Closest, bool? DefenderMoved), List<MeleeInterval>>
+            _meleeEnemyVsSelf = new();
 
         private readonly record struct MeleeInterval(float Low, float High, MeleeEstimate Estimate);
         // #442: base-to-base distance from the active unit (its transport while embarked) to each enemy at
@@ -102,8 +106,9 @@ namespace FDG.Ai.Tactician
         private readonly Dictionary<ShotKey, List<ShotInterval>> _shotEstimates = new();
 
         // #478: IsClosestTarget is part of the key - the closest-target arms (Brutal's extra hit, Havocbound's AP ...) read
-        // it, and it is not a distance, so DistanceThresholdProbe's intervals cannot see it. Every planner caller passes
-        // the AttackContext default (false) today; #480 computes it per candidate.
+        // it, and it is not a distance, so DistanceThresholdProbe's intervals cannot see it. #480 computes it per candidate
+        // (OurShotIsClosest / WeAreItsClosest); Ai361PlannerSeamTests pins that two endpoints differing only in it score
+        // apart on a shared planner exactly as on fresh ones.
         private readonly record struct ShotKey(DataReference Enemy, bool Incoming, bool AttackerMoved,
             bool DefenderInCover, bool IsMelee, bool IsCharging, float SightFactor, float ChargeOriginInches,
             bool? DefenderMoved, bool IsClosestTarget);
@@ -118,7 +123,25 @@ namespace FDG.Ai.Tactician
         /// </summary>
         internal static bool VerifyShotMemo = Environment.GetEnvironmentVariable("FDG_VERIFY_SHOT_MEMO") == "1";
 
-        private readonly record struct EnemyFacts(Position Centroid, bool HasMelee, float Advance, float ThreatReach);
+        // #480: ThreatReachIfWeMove - the same reach against us as moved (our Melee Shrouding / Darkborn charge debuff is
+        // "as long as they haven't moved", so a moving candidate forfeits it); ThreatReach reads our live tokens.
+        private readonly record struct EnemyFacts(Position Centroid, bool HasMelee, float Advance, float ThreatReach,
+            float ThreatReachIfWeMove)
+        {
+            public float ThreatReachFor(bool weMove) => weMove ? ThreatReachIfWeMove : ThreatReach;
+        }
+
+        // #480 (OPR 3.6.1 "shoots/charges the closest valid target", ClosestTargetEstimate): per activation, does a rule
+        // of the active unit / of each enemy read the fact (when none does the flag cannot change an estimate, so it is
+        // not computed and stays false - non-reader units score exactly as before); which enemies our formation, shifted
+        // to an endpoint (quarter-inch buckets, as FireShare), would have as its closest valid target; and whether our
+        // charge at an enemy is at the closest valid target (activation-start geometry - a function of the enemy alone
+        // within the activation, so _meleeSelfVsEnemy keeps its enemy-only key).
+        private bool? _activeReadsClosest;
+        private readonly Dictionary<DataReference, bool> _enemyReadsClosest = new();
+        private readonly Dictionary<(int Dx, int Dz, bool Moved), HashSet<UnitID>> _closestFromEndpoint = new();
+        private readonly Dictionary<DataReference, bool> _chargeClosest = new();
+        private readonly Dictionary<(string Profile, UnitID Enemy), float> _profileRange = new();
 
         // #191 search perf pass 6: board-fixed answers the scorer asked for again per candidate. The
         // objective projection (every candidate's ObjectiveDelta and ObjectiveApproach walked it afresh)
@@ -336,6 +359,11 @@ namespace FDG.Ai.Tactician
             _shotMoralePass.Clear();
             _ownChargedPass.Clear();
             _meleeEnemyVsSelf.Clear();
+            _activeReadsClosest = null;
+            _enemyReadsClosest.Clear();
+            _closestFromEndpoint.Clear();
+            _chargeClosest.Clear();
+            _profileRange.Clear();
             _chargeOrigins.Clear();
             _shotEstimates.Clear();
             _objectiveProjections = null;
@@ -691,6 +719,15 @@ namespace FDG.Ai.Tactician
             return (ETriggeredMoveAim.Toward, best.ProjectedCentroid);
         }
 
+        /// <summary>
+        /// #480: would a free move cost this unit something - it has not moved this round and a rule it holds (or is
+        /// granted) reads <see cref="Rules.Foundation.TokenType.MovedThisRound"/>? The #308 / #479 walk the Moved chip and
+        /// the Calculator tick use.
+        /// </summary>
+        internal bool FreeMoveWouldForfeit(UnitData unit) =>
+            !unit.Tokens.HasToken(Rules.Foundation.TokenType.MovedThisRound)
+            && TokenReadership.IsReadByAnyRule(unit, Rules.Foundation.TokenType.MovedThisRound, _evaluator.RuleResolver);
+
         private const int PostAttackDirections = 16;
         private const float PostAttackMinGain = 0.01f;
 
@@ -700,20 +737,32 @@ namespace FDG.Ai.Tactician
         /// that shoots nothing: what is left of <see cref="Score"/> is where the unit STANDS - markers held or
         /// approached, what can shoot or charge it there, cover, next round's firing position. Sixteen directions
         /// at full reach plus the straight line to each marker, against standing still.
-        /// <para>Returns null when the planner has no claim (not our unit's finished attack - the caller keeps its
-        /// fallback), an empty list when nothing beats staying by <see cref="PostAttackMinGain"/>, otherwise the
-        /// better endpoints, best first.</para>
+        /// <para>#480: also the free move at the END of an activation that attacked nothing (Dash), once the activation
+        /// is decided; and with the <see cref="TacticianWeights.PostAttackMove"/> switch off, still for a unit whose free
+        /// move would forfeit a "haven't moved" bonus (<see cref="FreeMoveWouldForfeit"/>) - Score prices the forfeit.</para>
+        /// <para>Returns null when the planner has no claim (not our unit's finished attack or decided activation - the
+        /// caller keeps its fallback), an empty list when nothing beats staying by <see cref="PostAttackMinGain"/>,
+        /// otherwise the better endpoints, best first.</para>
         /// </summary>
         public List<Position>? AimPostAttackMove(DataBinding<UnitData> unit, float maxInches)
         {
-            if (TacticianWeights.PostAttackMove <= 0f || maxInches <= 0.05f) return null;
+            if (maxInches <= 0.05f) return null;
             UnitData self = unit.GetValue();
             if (!self.GetIsAlive() || !self.GetIsOnBattlefield()) return null;
+            // #480: with the switch off the move goes to the solo fallback - EXCEPT when moving would forfeit something:
+            // since OPR 3.6.1 a free move counts as moving (plan D4), so an unmoved unit carrying a rule that reads
+            // MovedThisRound (the "haven't moved" defences, Artillery, Entrenched, catalog Shrouding) is aimed here, where
+            // Score prices what the move gives up against what it gains, and stays when nothing beats standing still.
+            if (TacticianWeights.PostAttackMove <= 0f && !FreeMoveWouldForfeit(self)) return null;
             bool active = _activeUnit != null
                 && (ReferenceEquals(unit, _activeUnit) || unit.Reference.Equals(_activeUnit.Reference));
             // Our active unit: only once it has attacked (a free move BEFORE the shot would be aimed blind to the
             // shot). Any other unit of ours is here because a melee it was charged in has just ended.
-            if (active && !_attackChosen) return null;
+            // #480: or once its activation is decided (a plan exists) without an attack - the only optional own move
+            // left then is the end-of-activation one (Dash), which the solo fallback used to take unconditionally. Since
+            // OPR 3.6.1 a free move counts as moving (plan D4), so it now has to beat standing still in Score, which
+            // prices what moving forfeits (the "haven't moved" defences, Artillery's / Entrenched's unmoved -1).
+            if (active && !_attackChosen && _plan == null) return null;
 
             // The board has changed since this activation's memos were built (the move, the casualties), and a
             // charged unit was never the active one: score on a fresh activation frame, then put back what the
@@ -1191,8 +1240,11 @@ namespace FDG.Ai.Tactician
                     // SAME test on purpose: pricing only the Hold per model left a 1.5" shuffle with the full
                     // centroid volley as the top candidate.
                     bool attackerMoved = candidate.Intent != EMacroIntent.Hold;
+                    // #480: is this enemy our closest valid target from the endpoint (per weapon, the formation carried
+                    // rigidly, as FireShare)? Only for a unit whose rules read it (Brutal, Havocbound, a Versatile pick).
                     AttackEstimate shot = ShotEstimate(_activeUnit, enemyBinding, enemyBinding, incoming: false,
-                        new AttackContext(Math.Max(1f, endDistance), AttackerMoved: attackerMoved));
+                        new AttackContext(Math.Max(1f, endDistance), AttackerMoved: attackerMoved,
+                            IsClosestTarget: OurShotIsClosest(enemyBinding, end.x - now.x, end.z - now.z, attackerMoved)));
                     // #442 (#434 Hazardous): a volley that wounds its own shooters is worth that much less.
                     float volley = ValueFraction(shot.ExpectedWounds, enemy) - ValueFraction(shot.ExpectedSelfWounds, self);
                     // The per-model pass is only paid for when the range gate left something to scale.
@@ -1279,7 +1331,8 @@ namespace FDG.Ai.Tactician
                         // than straight-line, so the floor can only hold the approach back.
                         if (facts.HasMelee)
                         {
-                            float stageGap = Math.Max(0f, facts.ThreatReach + 1.5f - reach);
+                            // #480: a move (an approach always is one) forfeits our "haven't moved" charge debuffs.
+                            float stageGap = Math.Max(0f, facts.ThreatReachFor(candidateMoves) + 1.5f - reach);
                             gapEnd = Math.Max(gapEnd, Math.Min(stageGap, gapNow));
                         }
                         approach = Math.Max(approach,
@@ -1295,9 +1348,13 @@ namespace FDG.Ai.Tactician
                 // #459: a candidate that moves the unit will have stamped MovedThisRound by the time this fire
                 // arrives, so the estimate prices us as moved (Artillery's unmoved -1 is forfeit); a Hold - or a
                 // plan whose endpoint is where we stand, which the stage does not stamp (#333) - reads the live
-                // token. Fixes the #442 D9 undervaluation of moving an artillery piece.
+                // token. Fixes the #442 D9 undervaluation of moving an artillery piece. #480: the same for every 3.6.1
+                // "haven't moved" rule (they read the same token), and the enemy's closest-target arms price when we
+                // would be ITS closest valid target there.
+                bool? weMoved = candidateMoves ? true : null;
                 AttackEstimate incoming = ShotEstimate(enemyBinding, _activeUnit, enemyBinding, incoming: true,
-                    new AttackContext(theirReach, AttackerMoved: true, DefenderMoved: candidateMoves ? true : null));
+                    new AttackContext(theirReach, AttackerMoved: true, DefenderMoved: weMoved,
+                        IsClosestTarget: WeAreItsClosest(enemyBinding, end, EnemyMaxRangeAgainstUs(enemyBinding, weMoved))));
                 float incomingValue = ValueFraction(incoming.ExpectedWounds, self);
 
                 // Melee threat: if they can charge the endpoint (charge + 3" melee cylinder),
@@ -1305,11 +1362,16 @@ namespace FDG.Ai.Tactician
                 // #442: priced with the charge launched from where the enemy stands to this endpoint, so the charge
                 // arms (our Changebound's -1, its Ferocious) price; the cover habit's share below keeps the
                 // endpoint-independent, origin-free estimate its denominator (MeleeThreatTotal) is built from.
-                bool canChargeEndpoint = facts.ThreatReach >= endDistance - 1f && facts.HasMelee;
+                // #480: a moving candidate is charged as moved - its reach against us without our Melee Shrouding /
+                // Darkborn -2", its swings without our Guarded / Changebound bonuses, our Morale without Hive Bond's +1 -
+                // and with its closest-target arms when we would be its closest valid target there.
+                float threatReach = facts.ThreatReachFor(candidateMoves);
+                bool canChargeEndpoint = threatReach >= endDistance - 1f && facts.HasMelee;
+                bool chargedAtClosest = canChargeEndpoint && WeAreItsClosest(enemyBinding, end, threatReach);
                 float meleeThreat = canChargeEndpoint
                     ? 0.5f * (ValueFraction(MeleeEnemyVs(enemyBinding,
-                        ApproxEdgeGap(endDistance, enemyBinding)).AttackerAttack.ExpectedWounds, self)
-                        + ChargedResultValue(enemyBinding, ApproxEdgeGap(endDistance, enemyBinding)))
+                        ApproxEdgeGap(endDistance, enemyBinding), chargedAtClosest, weMoved).AttackerAttack.ExpectedWounds, self)
+                        + ChargedResultValue(enemyBinding, ApproxEdgeGap(endDistance, enemyBinding), chargedAtClosest, weMoved))
                     : 0f;
                 float meleeHabit = canChargeEndpoint
                     ? 0.5f * ValueFraction(MeleeEnemyVs(enemyBinding, 0f).AttackerAttack.ExpectedWounds, self)
@@ -1769,9 +1831,11 @@ namespace FDG.Ai.Tactician
         }
 
         /// <summary><see cref="TacticalAnalysis.MeleeThreatReach"/> with the charger's budget from the memo.</summary>
-        private float MeleeReachOf(DataBinding<UnitData> chargerBinding, IUnit target) =>
+        /// <para>#480: <paramref name="assumed"/> - the #459 overlay on the TARGET (a moving candidate prices the charge
+        /// against it as moved: its Melee Shrouding / Darkborn -2" are off).</para>
+        private float MeleeReachOf(DataBinding<UnitData> chargerBinding, IUnit target, AssumedTokens? assumed = null) =>
             MovementRuleQueries.EffectiveChargeDistanceAgainst(chargerBinding.GetValue(), target,
-                BudgetsOf(chargerBinding).Charge, _evaluator)
+                BudgetsOf(chargerBinding).Charge, _evaluator, assumed)
             + GameWideConstants.MELEE_RANGE_INCHES_HORIZONTAL;
 
         private EnemyFacts FactsOf(DataBinding<UnitData> enemyBinding)
@@ -1784,7 +1848,8 @@ namespace FDG.Ai.Tactician
             var facts = new EnemyFacts(Centroid(enemy),
                 enemy.GetMeleeWeapons().Count > 0 && TacticalAnalysis.MayCharge(enemy, _evaluator),
                 BudgetsOf(enemyBinding).Advance,
-                MeleeReachOf(enemyBinding, self));
+                MeleeReachOf(enemyBinding, self),
+                MeleeReachOf(enemyBinding, self, AssumedTokens.Present(self, Rules.Foundation.TokenType.MovedThisRound)));
             _enemyFacts[enemyBinding.Reference] = facts;
             return facts;
         }
@@ -1853,10 +1918,11 @@ namespace FDG.Ai.Tactician
             return new InvalidOperationException(message);
         }
 
-        private void VerifyMeleeInterval(DataBinding<UnitData> enemyBinding, float origin, MeleeInterval interval)
+        private void VerifyMeleeInterval(DataBinding<UnitData> enemyBinding, float origin, bool closest,
+            bool? defenderMoved, MeleeInterval interval)
         {
             MeleeEstimate direct = CombatMath.EstimateMelee(_evaluator, enemyBinding, _activeUnit!,
-                chargeOriginInches: origin);
+                chargeOriginInches: origin, chargeIsClosestTarget: closest, defenderMoved: defenderMoved);
             MeleeEstimate memo = interval.Estimate;
             if (direct.AttackerAttack.ExpectedWounds != memo.AttackerAttack.ExpectedWounds
                 || direct.DefenderReturn.ExpectedWounds != memo.DefenderReturn.ExpectedWounds
@@ -1894,28 +1960,34 @@ namespace FDG.Ai.Tactician
             }
         }
 
-        // #442: our charge into this enemy is launched from where we stand at activation start.
+        // #442: our charge into this enemy is launched from where we stand at activation start. #480: and is at the
+        // closest valid target exactly when the engine's charge judgement says so from that same geometry
+        // (OurChargeIsClosest) - a function of the enemy alone within the activation, so the enemy-only key holds.
         private MeleeEstimate MeleeSelfVs(DataBinding<UnitData> enemyBinding)
         {
             if (_meleeSelfVsEnemy.TryGetValue(enemyBinding.Reference, out MeleeEstimate cached)) return cached;
             MeleeEstimate melee = CombatMath.EstimateMelee(_evaluator, _activeUnit!, enemyBinding,
-                chargeOriginInches: ChargeOriginTo(enemyBinding));
+                chargeOriginInches: ChargeOriginTo(enemyBinding), chargeIsClosestTarget: OurChargeIsClosest(enemyBinding));
             _meleeSelfVsEnemy[enemyBinding.Reference] = melee;
             return melee;
         }
 
-        // The enemy charging us from <paramref name="chargeOriginInches"/> (0 = launch distance ignored).
-        private MeleeEstimate MeleeEnemyVs(DataBinding<UnitData> enemyBinding, float chargeOriginInches)
+        // The enemy charging us from <paramref name="chargeOriginInches"/> (0 = launch distance ignored). #480:
+        // <paramref name="closest"/> - we would be its closest valid target (EnemyChargeIsClosest); <paramref name="defenderMoved"/>
+        // - our hypothetical moved state (a moving candidate: true; a Hold: null, the live token). Both are memo keys.
+        private MeleeEstimate MeleeEnemyVs(DataBinding<UnitData> enemyBinding, float chargeOriginInches,
+            bool closest = false, bool? defenderMoved = null)
         {
             // The origin stays quantised to half inches, as it always was; the memo then answers per interval.
             float origin = (int)MathF.Round(Math.Max(0f, chargeOriginInches) * 2f) / 2f;
-            if (!_meleeEnemyVsSelf.TryGetValue(enemyBinding.Reference, out List<MeleeInterval>? intervals))
-                _meleeEnemyVsSelf[enemyBinding.Reference] = intervals = new List<MeleeInterval>(2);
+            var key = (enemyBinding.Reference, closest, defenderMoved);
+            if (!_meleeEnemyVsSelf.TryGetValue(key, out List<MeleeInterval>? intervals))
+                _meleeEnemyVsSelf[key] = intervals = new List<MeleeInterval>(2);
             foreach (MeleeInterval interval in intervals)
             {
                 if (origin > interval.Low && origin <= interval.High)
                 {
-                    if (VerifyShotMemo) VerifyMeleeInterval(enemyBinding, origin, interval);
+                    if (VerifyShotMemo) VerifyMeleeInterval(enemyBinding, origin, closest, defenderMoved, interval);
                     return interval.Estimate;
                 }
             }
@@ -1925,7 +1997,8 @@ namespace FDG.Ai.Tactician
             MeleeEstimate melee;
             try
             {
-                melee = CombatMath.EstimateMelee(_evaluator, enemyBinding, _activeUnit!, chargeOriginInches: origin);
+                melee = CombatMath.EstimateMelee(_evaluator, enemyBinding, _activeUnit!, chargeOriginInches: origin,
+                    chargeIsClosestTarget: closest, defenderMoved: defenderMoved);
             }
             finally { DistanceThresholdProbe.End(previous); }
 
@@ -1950,6 +2023,99 @@ namespace FDG.Ai.Tactician
                 enemyBinding.GetValue());
             _chargeOrigins[enemyBinding.Reference] = origin;
             return origin;
+        }
+
+        // --- #480: the two 3.6.1 conditions at a candidate -------------------------------------------------------
+
+        private static AssumedTokens? MovedAssumptionFor(IUnit unit, bool? moved) => moved switch
+        {
+            true => AssumedTokens.Present(unit, Rules.Foundation.TokenType.MovedThisRound),
+            false => AssumedTokens.Absent(unit, Rules.Foundation.TokenType.MovedThisRound),
+            null => null,
+        };
+
+        private AssumedTokens? MovedAssumption(bool? moved) => MovedAssumptionFor(_activeUnit!.GetValue(), moved);
+
+        private bool ActiveReadsClosest() =>
+            _activeReadsClosest ??= ClosestTargetEstimate.Reads(_activeUnit!.GetValue(), _evaluator);
+
+        private bool EnemyReadsClosest(DataBinding<UnitData> enemyBinding)
+        {
+            if (_enemyReadsClosest.TryGetValue(enemyBinding.Reference, out bool reads)) return reads;
+            reads = ClosestTargetEstimate.Reads(enemyBinding.GetValue(), _evaluator);
+            _enemyReadsClosest[enemyBinding.Reference] = reads;
+            return reads;
+        }
+
+        /// <summary>
+        /// #480: would <paramref name="enemyBinding"/> be our closest valid target for a shot taken with the formation
+        /// carried rigidly by (<paramref name="dx"/>, <paramref name="dz"/>)? <see cref="ClosestTargetEstimate"/>'s
+        /// per-weapon judgement (range after range rules, a sight line per model against the shoot stage's own blockers)
+        /// - one answer per endpoint (quarter-inch buckets) for every enemy. False, uncomputed, for a unit without a
+        /// reader rule.
+        /// </summary>
+        private bool OurShotIsClosest(DataBinding<UnitData> enemyBinding, float dx, float dz, bool attackerMoved)
+        {
+            if (!ActiveReadsClosest()) return false;
+            var key = ((int)MathF.Round(dx * 4f), (int)MathF.Round(dz * 4f), attackerMoved);
+            if (!_closestFromEndpoint.TryGetValue(key, out HashSet<UnitID>? closest))
+            {
+                UnitData self = _activeUnit!.GetValue();
+                closest = ClosestTargetEstimate.ClosestShootingTargets(_tableState, _evaluator, self, attackerMoved,
+                    key.Item1 / 4f, key.Item2 / 4f,
+                    blockersFor: enemy => ScoreEnemies(self.PlayerID)
+                        .FirstOrDefault(binding => binding.GetValue().ID.Equals(enemy.ID)) is { } binding
+                            ? FireBlockersAgainst(binding) : null,
+                    rangeOf: (weapon, enemy) => ProfileRange(weapon, enemy));
+                _closestFromEndpoint[key] = closest;
+            }
+            return closest.Contains(enemyBinding.GetValue().ID);
+        }
+
+        private float ProfileRange(Weapon weapon, IUnit enemy)
+        {
+            var key = (WeaponProfileKey.For(weapon), enemy.ID);
+            if (_profileRange.TryGetValue(key, out float range)) return range;
+            range = RangeRuleQueries.EffectiveRange(_activeUnit!.GetValue(), weapon, enemy, _evaluator);
+            _profileRange[key] = range;
+            return range;
+        }
+
+        /// <summary>
+        /// #480: would we, standing at <paramref name="end"/>, be <paramref name="enemyBinding"/>'s closest valid target -
+        /// for a shot (<paramref name="reach"/> its longest range against us) or a charge (its charge reach)? Its other
+        /// candidates are our side's other units where they stand now; a forecast that leans pessimistic
+        /// (<see cref="ClosestTargetEstimate.IsNearestOfItsSide"/>). False, uncomputed, for an enemy without a reader.
+        /// </summary>
+        private bool WeAreItsClosest(DataBinding<UnitData> enemyBinding, Position end, float reach)
+        {
+            if (!EnemyReadsClosest(enemyBinding)) return false;
+            return ClosestTargetEstimate.IsNearestOfItsSide(_tableState, enemyBinding.GetValue(), _activeUnit!.GetValue(),
+                end, reach);
+        }
+
+        /// <summary>
+        /// #480: is our charge at <paramref name="enemyBinding"/> at the closest valid target? The engine's charge core
+        /// (<see cref="ClosestValidTarget.IsClosestChargeTargetAmong"/> via <see cref="ClosestTargetEstimate"/>) on the
+        /// activation-start distances this planner snapshots (<see cref="ChargeOriginTo"/> - kept across an activation-start
+        /// free move, as the engine's are) and the charge budget as it stands before the move (nothing is spent yet).
+        /// </summary>
+        private bool OurChargeIsClosest(DataBinding<UnitData> enemyBinding)
+        {
+            if (!ActiveReadsClosest()) return false;
+            if (_chargeClosest.TryGetValue(enemyBinding.Reference, out bool closest)) return closest;
+            UnitData self = _activeUnit!.GetValue();
+            var enemies = ScoreEnemies(self.PlayerID);
+            closest = ClosestTargetEstimate.IsClosestChargeTarget(_tableState, _evaluator, self, enemyBinding.GetValue(),
+                startDistance: unit =>
+                {
+                    foreach (DataBinding<UnitData> binding in enemies)
+                        if (binding.GetValue().ID.Equals(unit.ID)) return ChargeOriginTo(binding);
+                    return null;
+                },
+                terrain: TerrainSnapshot());
+            _chargeClosest[enemyBinding.Reference] = closest;
+            return closest;
         }
 
         /// <summary>
@@ -2041,24 +2207,30 @@ namespace FDG.Ai.Tactician
         // #474 phase 3b: what losing the melee costs US when this enemy charges from `chargeOriginInches`, in
         // ValueFraction units (the caller applies the "if they do charge" discount). Only our side of the
         // result: an enemy that would lose the fight is priced by its wounds, not credited for charging badly.
-        private float ChargedResultValue(DataBinding<UnitData> enemyBinding, float chargeOriginInches)
+        private float ChargedResultValue(DataBinding<UnitData> enemyBinding, float chargeOriginInches,
+            bool closest = false, bool? defenderMoved = null)
         {
             if (TacticianWeights.ChargedResult == 0f) return 0f;
-            MeleeEstimate melee = MeleeEnemyVs(enemyBinding, chargeOriginInches);
+            MeleeEstimate melee = MeleeEnemyVs(enemyBinding, chargeOriginInches, closest, defenderMoved);
             float dealtToUs = melee.AttackerAttack.ExpectedWounds;
             float theyWin = MeleeWinChance(melee.ExpectedWoundsMargin, dealtToUs, melee.DefenderReturn.ExpectedWounds);
             if (theyWin <= 0.001f) return 0f;
             UnitData self = _activeUnit!.GetValue();
             return TacticianWeights.ChargedResult * theyWin
-                * MeleeLossShare(self, dealtToUs, OwnChargedMoralePass(chargeOriginInches))
+                * MeleeLossShare(self, dealtToUs, OwnChargedMoralePass(chargeOriginInches, defenderMoved))
                 * TacticalAnalysis.UnitValue(self) / 100f;
         }
 
         // Our own chance to pass the melee loser's test when charged from `origin` - constant between two
-        // "charged from over X" thresholds, so one evaluation per interval per activation.
-        private float OwnChargedMoralePass(float origin)
+        // "charged from over X" thresholds, so one evaluation per interval per activation. #480: under our
+        // hypothetical moved state (a moving candidate stamps MovedThisRound before the charge arrives, so Hive Bond /
+        // Hold the Line / Valiant are off) - the #479 overlay reaches MoralePassChance.
+        private float OwnChargedMoralePass(float origin, bool? moved = null)
         {
-            foreach ((float Low, float High, float Pass) interval in _ownChargedPass)
+            int movedKey = moved switch { null => 0, true => 1, false => 2 };
+            if (!_ownChargedPass.TryGetValue(movedKey, out List<(float Low, float High, float Pass)>? passes))
+                _ownChargedPass[movedKey] = passes = new List<(float, float, float)>(2);
+            foreach ((float Low, float High, float Pass) interval in passes)
                 if (origin > interval.Low && origin <= interval.High) return interval.Pass;
 
             _shotThresholds.Clear();
@@ -2067,7 +2239,7 @@ namespace FDG.Ai.Tactician
             try
             {
                 pass = TacticalAnalysis.MoralePassChance(_tableState, _evaluator, _activeUnit!.GetValue(),
-                    Rules.Foundation.EMoraleTestCause.Melee, chargedFromInches: origin);
+                    Rules.Foundation.EMoraleTestCause.Melee, chargedFromInches: origin, assumed: MovedAssumption(moved));
             }
             finally { DistanceThresholdProbe.End(previous); }
 
@@ -2078,7 +2250,7 @@ namespace FDG.Ai.Tactician
                 if (threshold < origin) low = Math.Max(low, threshold);
                 else high = Math.Min(high, threshold);
             }
-            _ownChargedPass.Add((low, high, pass));
+            passes.Add((low, high, pass));
             return pass;
         }
 
@@ -2138,8 +2310,11 @@ namespace FDG.Ai.Tactician
             float lose = MeleeWinChance(-margin, dealt, taken);
             if (lose > 0.001f)
             {
+                // #480: our own charge moves us (unless launched from contact, which does not stamp - #479 D14), so our
+                // Morale Test after it is taken as moved: Hive Bond-style +1 is off.
                 float pass = TacticalAnalysis.MoralePassChance(_tableState, _evaluator, self,
-                    Rules.Foundation.EMoraleTestCause.Melee);
+                    Rules.Foundation.EMoraleTestCause.Melee,
+                    assumed: MovedAssumption(ChargeOriginTo(enemyBinding) > MovedThisRoundStamp.MinDistanceInches ? true : null));
                 value -= lose * MeleeLossShare(self, taken, pass) * TacticalAnalysis.UnitValue(self) / 100f;
             }
 

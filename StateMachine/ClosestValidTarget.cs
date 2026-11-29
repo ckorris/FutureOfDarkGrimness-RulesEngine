@@ -101,18 +101,40 @@ namespace FDG.Stages
 
             IUnit charger = chargerBinding.GetValue();
             ChargeBudget? budget = activation.ChargeBudgetAtMove;
-            float nearest = float.PositiveInfinity;
+            return IsClosestChargeTargetAmong(charger, defender, defenderDistance,
+                gameContext.GameDataStore().GetAllValues<UnitData>(),
+                enemy => activation.TryGetActivationStartDistanceTo(enemy.ID, out float d) ? d : null,
+                (enemy, distance) =>
+                {
+                    budget ??= ChargeBudget.From(new MovementActionContext(gameContext, chargerBinding), charger);
+                    return CouldHaveCharged(charger, enemy, distance, budget, activation, gameContext.RuleEvaluator);
+                },
+                out closerEnemyName);
+        }
 
-            foreach (UnitData enemy in gameContext.GameDataStore().GetAllValues<UnitData>())
+        /// <summary>
+        /// #480: the charge judgement's core, shared by the engine (above) and the AI's estimates
+        /// (<c>ClosestTargetEstimate</c>), so both use ONE definition of "nearer" and "valid": <paramref name="defender"/> is
+        /// the closest valid target unless some OTHER unit in <paramref name="units"/> with a distance
+        /// (<paramref name="distanceOf"/>, null = not an enemy / not measured) stood nearer by more than
+        /// <see cref="TieToleranceInches"/>, is alive and on the table (its tokens - reserve, embarked, off-table - decide),
+        /// is not an Aircraft, and <paramref name="couldCharge"/> (the caller's reach test at that distance) says the charger
+        /// could have charged it. Cheap tests first; the reach test runs only for a nearer candidate.
+        /// </summary>
+        public static bool IsClosestChargeTargetAmong(IUnit charger, IUnit defender, float defenderDistance,
+            IEnumerable<IUnit> units, System.Func<IUnit, float?> distanceOf, System.Func<IUnit, float, bool> couldCharge,
+            out string? closerEnemyName)
+        {
+            closerEnemyName = null;
+            float nearest = float.PositiveInfinity;
+            foreach (IUnit enemy in units)
             {
                 if (enemy.ID.Equals(defender.ID) || enemy.ID.Equals(charger.ID)) continue;
-                if (!activation.TryGetActivationStartDistanceTo(enemy.ID, out float distance)) continue;
+                if (distanceOf(enemy) is not float distance) continue;
                 if (distance >= defenderDistance - TieToleranceInches) continue; // not nearer: a tie keeps the defender closest
                 if (enemy.GetIsDead() || !enemy.GetIsOnBattlefield()) continue;
                 if (AircraftRules.IsAircraft(enemy)) continue;
-
-                budget ??= ChargeBudget.From(new MovementActionContext(gameContext, chargerBinding), charger);
-                if (!CouldHaveCharged(charger, enemy, distance, budget, activation, gameContext.RuleEvaluator)) continue;
+                if (!couldCharge(enemy, distance)) continue;
 
                 if (distance < nearest)
                 {
@@ -120,7 +142,6 @@ namespace FDG.Stages
                     closerEnemyName = enemy.Name;
                 }
             }
-
             return closerEnemyName == null;
         }
 

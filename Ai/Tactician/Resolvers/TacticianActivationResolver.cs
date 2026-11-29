@@ -137,6 +137,7 @@ namespace FDG.Ai.Tactician.Resolvers
             IReadOnlyDictionary<DataReference, float> frontline = FrontlineFractions(options);
             // #191 search perf pass 6: each enemy's advance is the same for every unit scored here.
             var enemyAdvance = new Dictionary<DataReference, float>();
+            _enemyClosest.Clear(); // #480: the board is the same for every unit scored here
             foreach (DataBinding<UnitData> option in options)
             {
                 float urgency = Urgency(option, enemyAdvance);
@@ -213,7 +214,28 @@ namespace FDG.Ai.Tactician.Resolvers
         /// worth changes hands"), so kill and threat compare on one scale; the flip term is a flat
         /// bonus because objectives decide games, not casualties.
         /// </summary>
-        public float Urgency(DataBinding<UnitData> unitBinding) => Urgency(unitBinding, new Dictionary<DataReference, float>());
+        public float Urgency(DataBinding<UnitData> unitBinding)
+        {
+            _enemyClosest.Clear();
+            return Urgency(unitBinding, new Dictionary<DataReference, float>());
+        }
+
+        // #480: each enemy's closest valid targets from where it stands (null: no reader rule), shared by the batch.
+        private readonly Dictionary<DataReference, HashSet<UnitID>?> _enemyClosest = new();
+
+        private bool WeAreTheirClosest(DataBinding<UnitData> enemyBinding, IUnit unit)
+        {
+            if (!_enemyClosest.TryGetValue(enemyBinding.Reference, out HashSet<UnitID>? closest))
+            {
+                UnitData enemy = enemyBinding.GetValue();
+                closest = ClosestTargetEstimate.Reads(enemy, _evaluator)
+                    ? ClosestTargetEstimate.ClosestShootingTargets(_tableState, _evaluator, enemy, attackerMoved: true,
+                        seeThroughFriendlyUnits: _seeThroughFriendlyUnits)
+                    : null;
+                _enemyClosest[enemyBinding.Reference] = closest;
+            }
+            return closest?.Contains(unit.ID) == true;
+        }
 
         private float EnemyAdvanceOf(DataBinding<UnitData> enemyBinding, UnitData enemy,
             Dictionary<DataReference, float> enemyAdvance)
@@ -234,6 +256,13 @@ namespace FDG.Ai.Tactician.Resolvers
 
             float kill = 0f;
             float threat = 0f;
+            // #480 (OPR 3.6.1 "shoots the closest valid target"): which enemies this unit would have as its closest valid
+            // target from where it stands (for a unit whose rules read it - else nothing is computed and every flag
+            // below stays false), and, per enemy, whether THIS unit is that enemy's (ClosestTargetEstimate).
+            HashSet<UnitID>? closestTargets = ClosestTargetEstimate.Reads(unit, _evaluator)
+                ? ClosestTargetEstimate.ClosestShootingTargets(_tableState, _evaluator, unit, shootsAfterMoving,
+                    seeThroughFriendlyUnits: _seeThroughFriendlyUnits)
+                : null;
             IReadOnlyList<IModel> laneBlockers = AlliedBlockerModels(unit);
             // #389 sight gate, the same pair the planner's offense term clears (#363 terrain +
             // #384 other friendly units' bases under official rules).
@@ -270,9 +299,10 @@ namespace FDG.Ai.Tactician.Resolvers
                         theirClosest.Position, sightBlockers);
                 }
                 float reachAfterAdvance = Math.Max(1f, distance - closure);
+                bool atClosest = closestTargets?.Contains(enemy.ID) == true;
                 AttackEstimate ours = CombatMath.EstimateShooting(_evaluator, unitBinding, enemyBinding,
                     new AttackContext(reachAfterAdvance, AttackerMoved: shootsAfterMoving,
-                        SightFactor: hasLane ? 1f : 0f));
+                        SightFactor: hasLane ? 1f : 0f, IsClosestTarget: atClosest));
                 kill = Math.Max(kill, ValueFraction(ours.ExpectedWounds, enemy));
 
                 // #442 (#425 / #434): the HOLD volley from where the unit stands is a volley it could take too, and
@@ -286,15 +316,16 @@ namespace FDG.Ai.Tactician.Resolvers
                         sightBlockers);
                     AttackEstimate held = CombatMath.EstimateShooting(_evaluator, unitBinding, enemyBinding,
                         new AttackContext(Math.Max(1f, distance), AttackerMoved: false,
-                            SightFactor: laneHere ? 1f : 0f));
+                            SightFactor: laneHere ? 1f : 0f, IsClosestTarget: atClosest));
                     kill = Math.Max(kill, ValueFraction(held.ExpectedWounds, enemy));
                 }
 
                 // What could THEY do to us from where things stand (their advance included)?
                 float theirReach = Math.Max(1f,
                     distance - EnemyAdvanceOf(enemyBinding, enemy, enemyAdvance));
+                bool weAreTheirClosest = WeAreTheirClosest(enemyBinding, unit);
                 AttackEstimate theirs = CombatMath.EstimateShooting(_evaluator, enemyBinding, unitBinding,
-                    new AttackContext(theirReach, AttackerMoved: true));
+                    new AttackContext(theirReach, AttackerMoved: true, IsClosestTarget: weAreTheirClosest));
                 threat = Math.Max(threat, ValueFraction(theirs.ExpectedWounds, unit));
             }
 

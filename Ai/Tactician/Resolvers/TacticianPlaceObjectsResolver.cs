@@ -242,8 +242,13 @@ namespace FDG.Ai.Tactician.Resolvers
                 float distance = MathF.Sqrt(DistSq(spot, Centroid(victim.GetValue())));
 
                 float damage = 0f;
+                // #480 (OPR 3.6.1 "shoots/charges the closest valid target"): the strike lands right behind the victim,
+                // so its next attack is at the closest valid target when no other enemy stands nearer the spot
+                // (centroids - a landing spot has no formation yet). Only for an arriver whose rules read it.
+                bool victimIsClosest = ClosestTargetEstimate.Reads(arriver.GetValue(), _evaluator)
+                    && NearestEnemyTo(spot, enemies) == victim;
                 AttackEstimate shot = CombatMath.EstimateShooting(_evaluator, arriver, victim,
-                    new AttackContext(distance, AttackerMoved: true));
+                    new AttackContext(distance, AttackerMoved: true, IsClosestTarget: victimIsClosest));
                 damage = Math.Max(damage, ValueFraction(shot.ExpectedWounds, victim.GetValue()));
                 if (TacticalAnalysis.MeleeThreatReach(arriver.GetValue(), victim.GetValue(), _evaluator,
                         Terrain) >= distance)
@@ -251,7 +256,8 @@ namespace FDG.Ai.Tactician.Resolvers
                     // #442: the next activation's charge launches from about here (arriver not yet on the table:
                     // the victim's spread and a base off the centroid distance).
                     MeleeEstimate melee = CombatMath.EstimateMelee(_evaluator, arriver, victim,
-                        chargeOriginInches: Math.Max(0f, distance - TacticalAnalysis.Spread(victim.GetValue()) - 1f));
+                        chargeOriginInches: Math.Max(0f, distance - TacticalAnalysis.Spread(victim.GetValue()) - 1f),
+                        chargeIsClosestTarget: victimIsClosest);
                     damage = Math.Max(damage,
                         ValueFraction(melee.AttackerAttack.ExpectedWounds, victim.GetValue())
                         - ValueFraction(melee.DefenderReturn.ExpectedWounds, arriver.GetValue()));
@@ -264,6 +270,19 @@ namespace FDG.Ai.Tactician.Resolvers
                 best = spot;
             }
             return best;
+        }
+
+        // #480: the enemy whose centroid is nearest the spot (null for none).
+        private static DataBinding<UnitData>? NearestEnemyTo(Position spot, List<DataBinding<UnitData>> enemies)
+        {
+            DataBinding<UnitData>? nearest = null;
+            float best = float.PositiveInfinity;
+            foreach (DataBinding<UnitData> enemy in enemies)
+            {
+                float d = DistSq(spot, Centroid(enemy.GetValue()));
+                if (d < best) { best = d; nearest = enemy; }
+            }
+            return nearest;
         }
 
         // The landing spot: just past the clearance from the victim, on the side facing away from
@@ -306,8 +325,15 @@ namespace FDG.Ai.Tactician.Resolvers
                 float distance = MathF.Sqrt(DistSq(spot, Centroid(enemy.GetValue())));
                 float reach = Math.Max(1f, distance
                     - TacticalAnalysis.AdvanceDistance(enemy.GetValue(), _evaluator, Terrain));
+                // #480: the arriver would be this enemy's closest valid target at the spot unless one of our units on the
+                // table is clearly nearer it (ClosestTargetEstimate.IsNearestOfItsSide - pessimistic).
+                bool atClosest(float threatReach) => ClosestTargetEstimate.Reads(enemy.GetValue(), _evaluator)
+                    && ClosestTargetEstimate.IsNearestOfItsSide(_tableState, enemy.GetValue(), arriver.GetValue(), spot,
+                        threatReach);
                 AttackEstimate incoming = CombatMath.EstimateShooting(_evaluator, enemy, arriver,
-                    new AttackContext(reach, AttackerMoved: true));
+                    new AttackContext(reach, AttackerMoved: true,
+                        IsClosestTarget: atClosest(TacticalAnalysis.MaxWeaponRange(enemy.GetValue(), arriver.GetValue(),
+                            _evaluator))));
                 float value = ValueFraction(incoming.ExpectedWounds, arriver.GetValue());
                 if (enemy.GetValue().GetMeleeWeapons().Count > 0
                     && TacticalAnalysis.MayCharge(enemy.GetValue(), _evaluator) // #442 (#425)
@@ -316,7 +342,9 @@ namespace FDG.Ai.Tactician.Resolvers
                 {
                     value = Math.Max(value, 0.5f * ValueFraction(
                         CombatMath.EstimateMelee(_evaluator, enemy, arriver,
-                            chargeOriginInches: Math.Max(0f, distance - TacticalAnalysis.Spread(enemy.GetValue()) - 1f))
+                            chargeOriginInches: Math.Max(0f, distance - TacticalAnalysis.Spread(enemy.GetValue()) - 1f),
+                            chargeIsClosestTarget: atClosest(TacticalAnalysis.MeleeThreatReach(enemy.GetValue(),
+                                arriver.GetValue(), _evaluator, Terrain)))
                             .AttackerAttack.ExpectedWounds,
                         arriver.GetValue()));
                 }

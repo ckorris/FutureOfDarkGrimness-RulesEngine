@@ -47,7 +47,8 @@ namespace FDG.Ai.Tactician
     /// so the default is FALSE, documented and conservative: the closest-target bonus (Brutal's extra hit, Havocbound's
     /// AP, a Versatile pick) is never assumed, and only the Enhanced "always" complements price. Read only on a shot or
     /// the charger's swing (a strike-back never is). The Tactician's shot memo keys on it. Callers that know pass it: the
-    /// AI ranged resolver from the request row's mark; the planner per candidate is #480's.
+    /// AI ranged resolver from the request row's mark; since #480 the planner per candidate and endpoint, and the
+    /// activation / ability / placement / deployment estimators, through <see cref="ClosestTargetEstimate"/>.
     /// </param>
     public sealed record AttackContext(
         float DistanceInches,
@@ -281,10 +282,15 @@ namespace FDG.Ai.Tactician
         /// <para>#478: <paramref name="chargeIsClosestTarget"/> - whether the defender is the charger's closest valid target
         /// (<see cref="AttackContext.IsClosestTarget"/>); it reaches the charger's swings only, as in the engine (a Countered
         /// charge's swings are not charging). False (the default) prices no closest-target bonus.</para>
+        /// <para>#480: <paramref name="defenderMoved"/> - the DEFENDER's hypothetical "has moved this round" state
+        /// (<see cref="AttackContext.DefenderMoved"/>, the #459 overlay): the charger's swings at it price its
+        /// "haven't moved" rules (Guarded / Sturdy +1 Defense, Changebound -1 to hit, Knightborn ...) as moved (true) /
+        /// unmoved (false) / live (null, the default). The defender's own return strikes take no assumption - the overlay
+        /// names the defender, and in its strikes it is the attacker.</para>
         public static MeleeEstimate EstimateMelee(RuleEvaluator evaluator,
             DataBinding<UnitData> attacker, DataBinding<UnitData> defender, float distanceInches = 1f,
             float chargeOriginInches = 0f, ResolvedRule? hypotheticalAttackerRule = null,
-            bool chargeIsClosestTarget = false)
+            bool chargeIsClosestTarget = false, bool? defenderMoved = null)
         {
             var __probe = global::FDG.Ai.Tactician.Search.SearchTiming.Start();
             try
@@ -352,7 +358,10 @@ namespace FDG.Ai.Tactician
 
             var meleeContext = new AttackContext(distanceInches, IsMelee: true,
                 IsCharging: !defenderStrikesFirst, ChargeOriginInches: chargeOriginInches,
+                DefenderMoved: defenderMoved,
                 IsClosestTarget: chargeIsClosestTarget && !defenderStrikesFirst);
+            // The return strikes: the roles are reversed, so the overlay (about the DEFENDER) must not ride them.
+            AttackContext returnContext = meleeContext with { IsCharging = false, DefenderMoved = null, IsClosestTarget = false };
 
             // --- ResolveRavageWoundsStage mirror (#442, #434): each striker, right before its own swings, rolls its
             // auto-wound pools - Ravage at 6+, Regenerative Strength's tokens at 4+ - once per round (a striker already
@@ -380,7 +389,7 @@ namespace FDG.Ai.Tactician
             {
                 defenderAuto = DefenderAuto();
                 defenderSwings = SwingAllBatches(evaluator, defender, attacker,
-                    WeaponBatches(def, melee: true), meleeContext with { IsCharging = false }, notes,
+                    WeaponBatches(def, melee: true), returnContext, notes,
                     tally: defenderTally, parry: attackerParry);
                 float attackerCasualties = defenderAuto + defenderSwings;
                 attackerSwings = SwingAllBatches(evaluator, attacker, defender,
@@ -395,7 +404,7 @@ namespace FDG.Ai.Tactician
                 defenderAuto = DefenderAuto();
                 defenderSwings = SwingAllBatches(evaluator, defender, attacker,
                     SurvivorWeaponBatches(def, impactWounds + attackerAuto + attackerSwings),
-                    meleeContext with { IsCharging = false }, notes, tally: defenderTally, parry: attackerParry);
+                    returnContext, notes, tally: defenderTally, parry: attackerParry);
             }
 
             // --- DetermineMeleeWinnerStage mirror: Fear(X) makes the ENEMY count as having taken X more wounds

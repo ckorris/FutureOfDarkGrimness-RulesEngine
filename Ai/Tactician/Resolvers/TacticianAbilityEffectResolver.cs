@@ -110,6 +110,13 @@ namespace FDG.Ai.Tactician.Resolvers
             bool mayCharge = self.GetMeleeWeapons().Count > 0
                 && Rules.Dispatch.ActionRestrictionQueries.MayDeclare(self, _evaluator, EActionType.Charge);
 
+            // #480 (OPR 3.6.1): the Versatile Warrior / Watchborn / Vinci Tech picks apply only "when shooting/charging
+            // the closest valid target", so the pick's value depends on which target that is - judged from where the
+            // unit stands (ClosestTargetEstimate: per weapon for a shot, the engine's charge core for a charge). Not gated
+            // on the unit's own readers: the helper being priced is the reader.
+            HashSet<UnitID> closestShots = ClosestTargetEstimate.ClosestShootingTargets(_tableState, _evaluator, self,
+                attackerMoved: false);
+
             float best = 0f;
             foreach (IArmy army in _tableState.Armies.Objects)
             {
@@ -128,14 +135,16 @@ namespace FDG.Ai.Tactician.Resolvers
                     {
                         AttackEstimate shot = CombatMath.EstimateShooting(_evaluator, unitBinding, enemyBinding,
                             new AttackContext(Math.Max(1f, mustMove ? distance - advance : distance),
-                                AttackerMoved: mustMove), helper);
+                                AttackerMoved: mustMove, IsClosestTarget: closestShots.Contains(enemy.ID)), helper);
                         best = Math.Max(best, ValueFraction(shot.ExpectedWounds, enemy));
                     }
 
                     if (mayCharge && distance <= TacticalAnalysis.MeleeThreatReach(self, enemy, _evaluator, terrain))
                     {
                         MeleeEstimate melee = CombatMath.EstimateMelee(_evaluator, unitBinding, enemyBinding,
-                            chargeOriginInches: distance, hypotheticalAttackerRule: helper);
+                            chargeOriginInches: distance, hypotheticalAttackerRule: helper,
+                            chargeIsClosestTarget: ClosestTargetEstimate.IsClosestChargeTarget(_tableState, _evaluator,
+                                self, enemy, terrain: terrain));
                         best = Math.Max(best, ValueFraction(melee.AttackerAttack.ExpectedWounds, enemy));
                     }
                 }

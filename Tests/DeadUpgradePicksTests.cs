@@ -32,7 +32,8 @@ public class DeadUpgradePicksTests
         return option;
     }
 
-    // The Battle Brothers Pathfinder Bikers shape (OPR 3.6.0 data, verbatim structure): the sergeant swap wants
+    // The Battle Brothers Pathfinder Bikers shape as OPR 3.6.0 publishes it (verbatim structure; the importer now
+    // corrects the real one - OprDataCorrections - so this is the surviving specimen): the sergeant swap wants
     // a Heavy Rifle AND a Hand Weapon, but every option that buys a Heavy Rifle turns the Hand Weapon into a
     // Strike, and the one swap that brings the Hand Weapon back takes the Heavy Rifle with it.
     private static BookFile Bikers() => new()

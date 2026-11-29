@@ -83,7 +83,9 @@ namespace FDG.Replay
     /// <item><b>delta</b> / <b>beat</b> - every store delta applies and every beat reads back at its position.</item>
     /// </list>
     /// Snapshots load exactly as playback loads them (no legacy reserve stamp) and adds adopt their recorded
-    /// generation, so a clean recording verifies clean (plan 4.3).
+    /// generation, so a clean recording verifies clean (plan 4.3). A rebuilt snapshot carries the rules stamp of the
+    /// snapshot it was built from, not this build's (#484), so a replay recorded before a stamp bump verifies; a
+    /// stamp older than this build's is a note.
     /// </summary>
     public static class ReplayVerifier
     {
@@ -273,6 +275,8 @@ namespace FDG.Replay
 
             int compared = 0, deltas = 0, beats = 0;
             GameDataStore? store = null;           // the state built so far; null after a failure until the next load
+            string? stamp = null;                  // the rules stamp of the snapshot the state was built from (#484)
+            var olderStamps = new List<(string Stamp, long Seq)>();
             JsonSerializerSettings? beatSettings = null;
             var lastChange = new Dictionary<(int Type, int Index), long>();
 
@@ -291,7 +295,9 @@ namespace FDG.Replay
                 if (carriesOn)
                 {
                     compared++;
-                    string built = GameSaveSerializer.Save(store!);
+                    // #484: rebuilt under the stamp the recording's build wrote, not this build's - a replay recorded
+                    // before a rules-stamp bump differs from its rebuild by nothing else.
+                    string built = GameSaveSerializer.SaveWithStamp(store!, stamp);
                     matches = built == snapshot.SaveJson;
                     if (matches == false)
                     {
@@ -314,6 +320,11 @@ namespace FDG.Replay
                     }
                 }
                 lastChange.Clear();
+                stamp = GameSaveSerializer.RulesVersionIn(snapshot.SaveJson);
+                if (stamp != null && stamp != OprRulesVersion.CurrentStamp && olderStamps.All(o => o.Stamp != stamp))
+                {
+                    olderStamps.Add((stamp, snapshot.Seq));
+                }
 
                 // The deltas up to the next snapshot (or the end), stopping at a resume: what follows one is replaced
                 // by the snapshot after it.
@@ -369,6 +380,13 @@ namespace FDG.Replay
                         }
                     }
                 }
+            }
+
+            if (olderStamps.Count > 0)
+            {
+                notes.Add(new ReplayVerifyIssue(olderStamps[0].Seq, "snapshot",
+                    $"Recorded on {string.Join(", ", olderStamps.Select(o => o.Stamp))}; verified under {OprRulesVersion.CurrentStamp} " +
+                    "(the snapshots are rebuilt with the recorded stamp)."));
             }
 
             return (compared, deltas, beats);

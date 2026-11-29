@@ -505,6 +505,41 @@ namespace FDG.Tests
             });
         }
 
+        // #484: the same requests under the WIRE settings a remote client deserializes with (WireJsonSettings: the
+        // allowlist binder, #186), not only the store's permissive ones above - the new IReadOnlyList<UnitID> fields carry
+        // a $type under TypeNameHandling.Auto, which the binder must accept or the client could not read the request.
+        [Test]
+        public void TheNewRequestFields_CrossTheWireSettings()
+        {
+            DataBinding<UnitData> near = Enemy("Near", 4f, 0);
+            DataBinding<UnitData> far = Enemy("Far", 5f, 1);
+            var options = new[]
+            {
+                new CancellableSelectionRequest<UnitData>.ValidOption(near, "Near"),
+                new CancellableSelectionRequest<UnitData>.ValidOption(far, "Far"),
+            };
+            var defender = new ChooseMeleeDefenderRequest(_us, "Choose defending unit", options,
+                System.Array.Empty<CancellableSelectionRequest<UnitData>.InvalidOption>(),
+                new List<UnitID> { near.GetValue().ID }, "Brutal");
+            var move = new DefineMovementPathRequest(_us, "Moving Near", near, 6f, 12f, 12f,
+                mainActivationMove: true, closestChargeTargets: new List<UnitID> { far.GetValue().ID }, closestTargetReaders: "Ferocious");
+            Newtonsoft.Json.JsonSerializerSettings wire = FDG.Network.WireJsonSettings.For(_store);
+
+            string defenderJson = Newtonsoft.Json.JsonConvert.SerializeObject(defender, wire);
+            string moveJson = Newtonsoft.Json.JsonConvert.SerializeObject(move, wire);
+            var defenderBack = Newtonsoft.Json.JsonConvert.DeserializeObject<ChooseMeleeDefenderRequest>(defenderJson, wire)!;
+            var moveBack = Newtonsoft.Json.JsonConvert.DeserializeObject<DefineMovementPathRequest>(moveJson, wire)!;
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(defenderBack.IsClosestValidTarget(near), Is.True);
+                Assert.That(defenderBack.IsClosestValidTarget(far), Is.False);
+                Assert.That(defenderBack.ClosestTargetReaders, Is.EqualTo("Brutal"));
+                Assert.That(moveBack.ClosestChargeTargets, Is.EqualTo(new[] { far.GetValue().ID }));
+                Assert.That(moveBack.ClosestTargetReaders, Is.EqualTo("Ferocious"));
+            });
+        }
+
         // "Near" 4" east of the charger (its first model's centre); "Far" stands 0.5" north of it, 4.22" from the charger.
         private static readonly Position NearCentre = new Position(Origin.x + 4f + 2f * BaseRadius, Origin.z);
 

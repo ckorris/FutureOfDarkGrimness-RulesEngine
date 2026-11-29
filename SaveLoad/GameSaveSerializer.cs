@@ -30,12 +30,19 @@ namespace FDG.SaveLoad
         /// player's save and the #187 recovery save, through <c>FDGServer.SaveGame</c>. Snapshots (replay snapshots,
         /// <c>StoreSnapshot</c>, simulations) and compiled scenarios leave it null, and their output is unchanged. A
         /// recording that never started embeds nothing.</param>
-        public static string Save(GameDataStore store, IReplaySource? replay = null)
+        public static string Save(GameDataStore store, IReplaySource? replay = null) =>
+            SaveWithStamp(store, OprRulesVersion.CurrentStamp, replay);
+
+        /// <summary>#484: <see cref="Save(GameDataStore, IReplaySource?)"/> under a given rules stamp instead of this
+        /// build's. Only the replay verifier uses it: a snapshot it rebuilds must carry the stamp the recording's build
+        /// wrote (<see cref="RulesVersionIn"/>), or every snapshot of a replay recorded before a stamp bump would differ
+        /// from its rebuild by that one field.</summary>
+        internal static string SaveWithStamp(GameDataStore store, string? rulesVersion, IReplaySource? replay = null)
         {
             GameSaveFile file = new GameSaveFile
             {
                 Version = CurrentVersion,
-                RulesVersion = OprRulesVersion.CurrentStamp,
+                RulesVersion = rulesVersion,
                 TypeMap = store.GetTypeMapWithCapacities()
                     .Select(tc => new SavedTypeEntry(SaveTypeRegistry.GetIdOrFullName(tc.Type), tc.Capacity))
                     .ToList(),
@@ -107,6 +114,36 @@ namespace FDG.SaveLoad
         /// </summary>
         internal static GameDataStore Load(string json, bool stampLegacyReserves) =>
             Build(Parse(json), stampLegacyReserves);
+
+        /// <summary>#484: the <see cref="GameSaveFile.RulesVersion"/> a save text carries, exactly as written (null when
+        /// it has none), read from the top-level properties without materialising the entries. The stamp is written
+        /// ahead of the type map and the entries, so the scan stops there.</summary>
+        internal static string? RulesVersionIn(string json)
+        {
+            using var reader = new JsonTextReader(new StringReader(json));
+            while (reader.Read())
+            {
+                if (reader.TokenType != JsonToken.PropertyName || reader.Depth != 1)
+                {
+                    continue;
+                }
+
+                string name = (string)reader.Value!;
+                if (name == nameof(GameSaveFile.RulesVersion))
+                {
+                    return reader.ReadAsString();
+                }
+
+                if (name == nameof(GameSaveFile.TypeMap) || name == nameof(GameSaveFile.Entries))
+                {
+                    return null;
+                }
+
+                reader.Skip();
+            }
+
+            return null;
+        }
 
         private static string? RulesVersionOf(GameSaveFile file) =>
             string.IsNullOrWhiteSpace(file.RulesVersion) ? null : file.RulesVersion.Trim();

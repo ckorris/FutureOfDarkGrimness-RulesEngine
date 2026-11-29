@@ -167,6 +167,68 @@ namespace FDG.Tests
             Assert.That(doubled.Failures.Single(f => f.Message.Contains("never requested")).Seq, Is.EqualTo(next + 1));
         }
 
+        // #484: a recording made by a build on an older OPR stamp. Its snapshots are save texts carrying that build's
+        // RulesVersion; the rebuilt snapshot must keep the stamp the recording carries, not this build's.
+        private static ReplayDocument Restamped(ReplayDocument document, Func<SnapshotEvent, bool> which, string stamp)
+        {
+            string current = $"\"RulesVersion\": \"{OprRulesVersion.CurrentStamp}\"";
+            var events = document.Events.Select(e => e is SnapshotEvent snapshot && which(snapshot)
+                ? snapshot with { SaveJson = snapshot.SaveJson.Replace(current, $"\"RulesVersion\": \"{stamp}\"") }
+                : e).ToList();
+            Assert.That(events.OfType<SnapshotEvent>().Where(which).All(s => s.SaveJson.Contains(stamp)), Is.True, "precondition: restamped");
+            return new ReplayDocument(document.Header, events);
+        }
+
+        [Test]
+        public void ARecordingFromAnOlderRulesStamp_Verifies_WithANote()
+        {
+            ReplayVerification result = Verify(Restamped(Record().Document, _ => true, "OPR v3.6.0"));
+
+            Assert.That(result.Failures, Is.Empty, string.Join("\n", result.Failures.Select(f => f.Message)));
+            Assert.That(result.SnapshotsCompared, Is.EqualTo(1));
+            Assert.That(result.Notes.Select(n => n.Message), Has.Exactly(1).EqualTo(
+                $"Recorded on OPR v3.6.0; verified under {OprRulesVersion.CurrentStamp} (the snapshots are rebuilt with the recorded stamp)."));
+        }
+
+        [Test]
+        public void ARecordingFromAnOlderRulesStamp_StillCatchesACorruptedUpdate()
+        {
+            Scripted scripted = Record();
+            StoreUpdateEvent update = UnitUpdate(scripted);
+            var events = scripted.Document.Events
+                .Select(e => e.Seq == update.Seq ? update with { Json = update.Json.Replace("\"Warriors\"", "\"Wariors\"") } : e).ToList();
+            ReplayDocument tampered = Restamped(new ReplayDocument(scripted.Document.Header, events), _ => true, "OPR v3.6.0");
+
+            ReplayVerifyIssue divergence = Verify(tampered).Failures.Single();
+            Assert.That(divergence.Check, Is.EqualTo("snapshot"));
+            Assert.That(divergence.Details.Single(), Is.EqualTo($"UnitData[{scripted.UnitRef.Index}]: Name (last change Seq {update.Seq})"));
+        }
+
+        [Test]
+        public void TheRecordedStamp_IsReadFromTheSaveText_AndWrittenBackAsIs()
+        {
+            var store = GameDataStore.GameDataStoreBuilder.GetDefault();
+            Assert.That(FDG.SaveLoad.GameSaveSerializer.RulesVersionIn(FDG.SaveLoad.GameSaveSerializer.Save(store)),
+                Is.EqualTo(OprRulesVersion.CurrentStamp));
+            string old = FDG.SaveLoad.GameSaveSerializer.SaveWithStamp(store, "OPR v3.6.0");
+            Assert.That(FDG.SaveLoad.GameSaveSerializer.RulesVersionIn(old), Is.EqualTo("OPR v3.6.0"));
+            Assert.That(old, Is.EqualTo(FDG.SaveLoad.GameSaveSerializer.Save(store)
+                .Replace(OprRulesVersion.CurrentStamp, "OPR v3.6.0")), "only the stamp differs");
+            Assert.That(FDG.SaveLoad.GameSaveSerializer.RulesVersionIn("{\"Version\": 2, \"TypeMap\": [], \"Entries\": []}"), Is.Null);
+        }
+
+        [Test]
+        public void AStampThatChangesBetweenSnapshots_WithoutAResume_StillFails()
+        {
+            // Only the first snapshot is restamped: the second, rebuilt from it, keeps its stamp and so differs from the
+            // recorded one. A build never changes its stamp mid-session, so this is a tampered recording.
+            ReplayVerification result = Verify(Restamped(Record().Document, s => s.Index == 0, "OPR v3.6.0"));
+
+            ReplayVerifyIssue divergence = result.Failures.Single();
+            Assert.That(divergence.Check, Is.EqualTo("snapshot"));
+            Assert.That(divergence.Message, Does.Contain("the entries agree; the save text does not"));
+        }
+
         [Test]
         public void NoSnapshot_Fails()
         {

@@ -87,6 +87,30 @@ namespace FDG.Stages
         /// </summary>
         public bool TryGetActivationStartDistanceTo(UnitID enemyUnit, out float distanceInches);
 
+        /// <summary>
+        /// #478 correction (0a): how far ONE model of the activating unit stood from <paramref name="enemyUnit"/> when the
+        /// activation began (closest living model of the enemy, 3D base edge - the measure of
+        /// <see cref="TryGetActivationStartDistanceTo"/>, which is the minimum of these). Lets "could this unit legally
+        /// have charged that enemy" use each model's own charge budget (a joined Fast hero). False for an embarked unit
+        /// (its models have no table position; the unit distance, measured from the transport, stands for every model),
+        /// for a model that was dead, and for an enemy missing from the snapshot.
+        /// </summary>
+        public bool TryGetActivationStartModelDistanceTo(UnitID enemyUnit, ModelID model, out float distanceInches);
+
+        /// <summary>
+        /// #478 correction (0a): the charge budget that was in force when the unit's move this activation was DECLARED
+        /// (unit scalar and per model), recorded by <c>MovementStage</c> from the move's own context - the #290 pattern.
+        /// <c>ExecuteMoveStage</c> spends one-shot (NextTrigger) movement grants when the move resolves (Fast, Quick,
+        /// Shock Speed Effect ...), so a budget recomputed after the move would be too short. Null when the unit has not
+        /// moved this activation (a charge from within reach), in which case nothing has been spent and the live budget
+        /// is the true one.
+        /// </summary>
+        public ChargeBudget? ChargeBudgetAtMove { get; }
+
+        /// <summary>Records <see cref="ChargeBudgetAtMove"/>. Called by <c>MovementStage</c> for every move that was not
+        /// cancelled; the last move wins.</summary>
+        public void RegisterChargeBudget(ChargeBudget budget);
+
         /// <param name="advanceAllowanceInches">The Advance budget that was in force for this move -
         /// see <see cref="MoveShootAllowance"/>. Callers must pass the value they computed BEFORE the move
         /// resolved, never a fresh query afterwards.</param>
@@ -178,6 +202,19 @@ namespace FDG.Stages
             return _distanceAtActivationStart.TryGetValue(enemyUnit, out distanceInches);
         }
 
+        // #478 0a: (enemy, own model) -> distance at activation start. Empty for an embarked unit.
+        private readonly Dictionary<(UnitID Enemy, ModelID Model), float> _modelDistanceAtActivationStart =
+            new Dictionary<(UnitID, ModelID), float>();
+
+        public bool TryGetActivationStartModelDistanceTo(UnitID enemyUnit, ModelID model, out float distanceInches)
+        {
+            return _modelDistanceAtActivationStart.TryGetValue((enemyUnit, model), out distanceInches);
+        }
+
+        public ChargeBudget? ChargeBudgetAtMove { get; private set; }
+
+        public void RegisterChargeBudget(ChargeBudget budget) => ChargeBudgetAtMove = budget;
+
         public void SetPendingCustomAction(AbilityOffer offer)
         {
             PendingCustomAction = offer;
@@ -230,6 +267,7 @@ namespace FDG.Stages
             ActivationStartTokens = null;
             PendingCustomAction = null;
             _attemptedSpells.Clear();
+            ChargeBudgetAtMove = null;
             StartedActivationShaken = activatingUnit.GetValue().Tokens.HasToken(TokenType.Shaken);
             SnapshotDistancesToEnemies(activatingUnit);
         }
@@ -240,6 +278,7 @@ namespace FDG.Stages
         private void SnapshotDistancesToEnemies(DataBinding<UnitData> activatingUnit)
         {
             _distanceAtActivationStart.Clear();
+            _modelDistanceAtActivationStart.Clear();
 
             IUnit self = activatingUnit.GetValue();
             PlayerID owner = self.PlayerID;
@@ -274,6 +313,16 @@ namespace FDG.Stages
                     // including the vertical component.
                     _distanceAtActivationStart[enemy.ID] = UnitCompareUtilities.MinDistanceBetweenUnits(
                         measureFrom, enemy, out _, out _, includeVertical: true);
+
+                    // #478 0a: per own model too (same measure), for per-model charge budgets. Not for an embarked
+                    // unit: its models sit at the origin and the transport's distance stands for all of them.
+                    if (!ReferenceEquals(measureFrom, self)) continue;
+                    foreach (IModel model in self.Models)
+                    {
+                        if (!model.GetIsAlive()) continue;
+                        _modelDistanceAtActivationStart[(enemy.ID, model.ID)] =
+                            UnitCompareUtilities.MinDistanceFromModelToUnit(model, enemy, includeVertical: true);
+                    }
                 }
             }
         }

@@ -210,20 +210,9 @@ namespace FDG.Tests
             Assert.That(await Hits(shot), Is.EqualTo(expectedHits));
         }
 
-        [Test]
-        public async Task TargetingVisor_No361PlusOneToHit_AnExtraHitInstead()
-        {
-            // OPR 3.6.1 changed Targeting Visor's EFFECT: no more "+1 to hit over 9"", the Brutal Gunner extra hit instead.
-            DataBinding<UnitData> shooter = Shooter(new[] { Gun("Rifle", 24f) },
-                ClosestTarget361Definitions.Gunner("Targeting Visor"));
-            Enemy("Only", 12f, 0);
-
-            (ICombatMetadata shot, _) = await Shoot(shooter, "Rifle", "Only");
-
-            Assert.That(await HitNeeded(shot), Is.EqualTo(4), "no +1 to hit at 12\" any more");
-            (ICombatMetadata again, _) = await Shoot(shooter, "Rifle", "Only");
-            Assert.That(await Hits(again), Is.EqualTo(2f), "the lone enemy is the closest valid target: an extra hit");
-        }
+        // (#478 correction 0c: "TargetingVisor_No361PlusOneToHit_AnExtraHitInstead" was deleted - it ran a twin authored
+        // without the +1, so it could not fail. The shipped Targeting Visor / Buccaneer are pinned through the evaluator by
+        // the app's RangeConditional36ShippedDataTests.ShippedTargetingVisorAndBuccaneer_NoPlusOneOverNine_ExtraHitAtTheClosest.)
 
         // --- charging: measured before the move, among the enemies the unit could legally charge -------------------
 
@@ -268,14 +257,27 @@ namespace FDG.Tests
             Assert.That(await Hits(Charge(charger, target)), Is.EqualTo(expectedHits));
         }
 
-        [Test]
-        public async Task Charging_ANearerEnemyOffTheTable_DoesNotCount()
+        // Off the table is a TOKEN (IUnit.GetIsOnBattlefield): a unit in reserve or riding a transport keeps its models'
+        // last positions here - nearer than the target - and still is not chargeable (#478 correction 0c: the case used
+        // to park the model at the origin, the "never placed" fallback, not the reserve / embarked state).
+        [TestCase("reserve", TestName = "Charging_ANearerEnemyInReserve_DoesNotCount")]
+        [TestCase("embarked", TestName = "Charging_ANearerEnemyEmbarkedInATransport_DoesNotCount")]
+        public async Task Charging_ANearerEnemyOffTheTable_DoesNotCount(string state)
         {
-            // A unit in reserve (models parked at the origin) is in the snapshot but not chargeable.
-            DataBinding<UnitData> charger = Charger(ClosestTarget361Definitions.ExtraHit(), at: new Position(2f, 2f));
-            DataBinding<UnitData> reserve = Enemy("Reserve", 5f, 0);
-            reserve.GetValue().ModelBindings[0].GetValue().SetPosition(new Position(0f, 0f));
-            DataBinding<UnitData> target = Enemy("Target", 6f, 1, at: new Position(2f, 2f));
+            DataBinding<UnitData> charger = Charger(ClosestTarget361Definitions.ExtraHit());
+            DataBinding<UnitData> offTable = Enemy("OffTable", 4f, 0);
+            DataBinding<UnitData> target = Enemy("Target", 6f, 1);
+            if (state == "reserve")
+            {
+                ReserveRules.PlaceInReserve(offTable.GetValue());
+            }
+            else
+            {
+                DataBinding<UnitData> transport = Enemy("Transport", 20f, 2);
+                offTable.GetValue().Tokens.AddToken(new Rules.Tokens.Token(TokenType.EmbarkedIn, 1,
+                    new TokenClearTrigger.ManualOnly(), OwnerUnitID: transport.GetValue().ID));
+            }
+            Assert.That(offTable.GetValue().GetIsOnBattlefield(), Is.False, "precondition: off the table by its token");
 
             Assert.That(await Hits(Charge(charger, target)), Is.EqualTo(2f));
         }

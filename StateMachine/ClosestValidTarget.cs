@@ -82,11 +82,13 @@ namespace FDG.Stages
         /// <summary>
         /// The charge half. <paramref name="defender"/> is the closest valid target when no OTHER enemy the charger could
         /// legally charge stood nearer (by more than <see cref="TieToleranceInches"/>) in the activation-start snapshot.
-        /// "Could legally charge", before the move (#478 D2): in the snapshot (an opponent alive at activation start, measured
-        /// from the transport for an embarked charger), still alive and on the table, not an Aircraft (which can't be
-        /// charged), and within the charger's charge move against THAT enemy (its own budget with movement and range rules,
-        /// the enemy's charge-range debuffs - Melee Shrouding, Darkborn - via
-        /// <see cref="MovementRuleQueries.EffectiveChargeDistanceAgainst"/>) plus the 3" melee range a charge must end in.
+        /// "Could legally charge", before the move (#478 D2, corrected 0a): in the snapshot (an opponent alive at activation
+        /// start, measured from the transport for an embarked charger), still alive and on the table, not an Aircraft
+        /// (which can't be charged), and within reach of SOME model of the charger: that model's activation-start distance
+        /// to the enemy is at most its own charge budget as it stood when the move was declared
+        /// (<see cref="IUnitActionContext.ChargeBudgetAtMove"/> - one-shot movement grants included; the live budget when
+        /// the unit has not moved), less the enemy's charge-range debuffs (Melee Shrouding, Darkborn) via
+        /// <see cref="MovementRuleQueries.EffectiveChargeDistanceAgainst"/>, plus the 3" melee range a charge must end in.
         /// Line of sight is not asked (a charge does not need it). A defender missing from the snapshot (spawned
         /// mid-activation) is not judged closest (D6). <paramref name="closerEnemyName"/> names the nearest valid enemy that
         /// beat it, for the log.
@@ -98,7 +100,7 @@ namespace FDG.Stages
             if (!activation.TryGetActivationStartDistanceTo(defender.ID, out float defenderDistance)) return false;
 
             IUnit charger = chargerBinding.GetValue();
-            float? chargeBudget = null;
+            ChargeBudget? budget = activation.ChargeBudgetAtMove;
             float nearest = float.PositiveInfinity;
 
             foreach (UnitData enemy in gameContext.GameDataStore().GetAllValues<UnitData>())
@@ -109,11 +111,8 @@ namespace FDG.Stages
                 if (enemy.GetIsDead() || !enemy.GetIsOnBattlefield()) continue;
                 if (AircraftRules.IsAircraft(enemy)) continue;
 
-                chargeBudget ??= new MovementActionContext(gameContext, chargerBinding).MaxChargeDistance;
-                float reach = MovementRuleQueries.EffectiveChargeDistanceAgainst(charger, enemy, chargeBudget.Value,
-                        gameContext.RuleEvaluator)
-                    + GameWideConstants.MELEE_RANGE_INCHES_HORIZONTAL;
-                if (distance > reach) continue; // could not have charged it
+                budget ??= ChargeBudget.From(new MovementActionContext(gameContext, chargerBinding), charger);
+                if (!CouldHaveCharged(charger, enemy, distance, budget, activation, gameContext.RuleEvaluator)) continue;
 
                 if (distance < nearest)
                 {
@@ -123,6 +122,64 @@ namespace FDG.Stages
             }
 
             return closerEnemyName == null;
+        }
+
+        /// <summary>
+        /// #478 0a: whether some living model of <paramref name="charger"/> could have reached melee range of
+        /// <paramref name="enemy"/> from where it stood at activation start, on its own budget. Without per-model
+        /// distances (an embarked charger) the unit distance stands for every model.
+        /// </summary>
+        private static bool CouldHaveCharged(IUnit charger, IUnit enemy, float unitDistance, ChargeBudget budget,
+            IUnitActionContext activation, RuleEvaluator evaluator)
+        {
+            Dictionary<float, float>? reachByBudget = null;
+            float ReachOn(float modelBudget)
+            {
+                reachByBudget ??= new Dictionary<float, float>();
+                if (!reachByBudget.TryGetValue(modelBudget, out float reach))
+                {
+                    reach = MovementRuleQueries.EffectiveChargeDistanceAgainst(charger, enemy, modelBudget, evaluator)
+                        + GameWideConstants.MELEE_RANGE_INCHES_HORIZONTAL;
+                    reachByBudget[modelBudget] = reach;
+                }
+                return reach;
+            }
+
+            bool anyPerModel = false;
+            foreach (IModel model in charger.Models)
+            {
+                if (!model.GetIsAlive()) continue;
+                if (!activation.TryGetActivationStartModelDistanceTo(enemy.ID, model.ID, out float modelDistance)) continue;
+                anyPerModel = true;
+                if (modelDistance <= ReachOn(budget.For(model.ID))) return true;
+            }
+            return !anyPerModel && unitDistance <= ReachOn(budget.Max);
+        }
+    }
+
+    /// <summary>
+    /// #478 correction (0a): a unit's charge budget at one instant - the unit scalar and each living model's own (a joined
+    /// hero's Fast / Slow; #093), exactly as <see cref="IMovementActionContext"/> computed them. Captured by
+    /// <c>MovementStage</c> when a move is declared (<see cref="IUnitActionContext.ChargeBudgetAtMove"/>) because the move
+    /// spends one-shot grants when it resolves.
+    /// </summary>
+    public sealed record ChargeBudget(float Unit, IReadOnlyDictionary<ModelID, float> PerModel)
+    {
+        /// <summary>A model's own budget, the unit scalar for a model the record does not name.</summary>
+        public float For(ModelID model) => PerModel.TryGetValue(model, out float budget) ? budget : Unit;
+
+        /// <summary>The largest budget of any model (or the unit scalar).</summary>
+        public float Max => PerModel.Count == 0 ? Unit : System.Math.Max(Unit, PerModel.Values.Max());
+
+        public static ChargeBudget From(IMovementActionContext move, IUnit unit)
+        {
+            var perModel = new Dictionary<ModelID, float>();
+            foreach (IModel model in unit.Models)
+            {
+                if (!model.GetIsAlive()) continue;
+                if (move.TryGetModelMoveBudget(model, out _, out _, out float charge)) perModel[model.ID] = charge;
+            }
+            return new ChargeBudget(move.MaxChargeDistance, perModel);
         }
     }
 }

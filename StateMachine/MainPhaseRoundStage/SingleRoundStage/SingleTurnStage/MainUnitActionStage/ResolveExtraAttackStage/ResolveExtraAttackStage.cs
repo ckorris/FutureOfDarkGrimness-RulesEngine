@@ -168,8 +168,12 @@ namespace FDG.Stages
 
         protected override ICombatMetadata GetNewChildContext(ICombatActionContext contextSelf)
         {
+            // #478 correction (0b, D24): the SHOOTING window's extra attack is a shot at the target just chosen, so it is
+            // "this model shoots the closest valid target" exactly when the chosen row was - it carries that row's mark.
+            // The melee windows (charger and striker-back) keep #478 D11: an ability's hits, no mark.
             CombatMetadata metadata = new CombatMetadata(GameContext, contextSelf.AttackingUnit,
-                _target, _weapon!, weaponCount: 1, attackerMoved: false, isMelee: IsMelee);
+                _target, _weapon!, weaponCount: 1, attackerMoved: false, isMelee: IsMelee,
+                isClosestValidTarget: !IsMelee && contextSelf.IsQueuedShotAtClosestValidTarget(_target));
 
             if (IsMelee)
             {

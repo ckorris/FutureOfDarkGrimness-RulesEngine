@@ -87,6 +87,10 @@ namespace FDG.Stages
             // authorised the move was still granted. ExecuteMoveStage spends one-shot movement grants when
             // the move resolves, so the shoot gate can no longer re-derive this number for itself.
             selfContext.RegisterMoveFinished(distance, childContext.MaxModelAdvanceDistance);
+            // #478 correction (0a): the same reasoning for the charge budget "could this unit legally have charged that
+            // enemy" is judged against - the move context computed it before ExecuteMoveStage spent the move's one-shot
+            // grants (Fast / Quick / Shock Speed Effect ...).
+            selfContext.RegisterChargeBudget(ChargeBudget.From(childContext, selfContext.ActivatingUnit.GetValue()));
 
             // #333: a 0" move is not a move. "Skip all" (and a Done with no waypoints placed) submits a
             // real path of zero length, so it leaves through OnFinishedMovement rather than the back-out

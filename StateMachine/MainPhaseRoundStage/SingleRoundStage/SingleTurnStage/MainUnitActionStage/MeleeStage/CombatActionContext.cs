@@ -265,6 +265,23 @@ namespace FDG.Stages
         public float? ChargedFromInchesFor(IUnit unit);
 
         /// <summary>
+        /// #478 correction (0d): decides whether the charge at the chosen <see cref="DefendingUnit"/> is "the closest valid
+        /// target" (<see cref="ClosestValidTarget.IsClosestChargeTarget"/>) and, for a charger with a rule that reads it,
+        /// logs which way it went. Called by <c>ChooseMeleeDefenderStage</c> as the defender is chosen, so the line reads
+        /// before the Impact hits; cached per defender, so every swing of the charge reads this same answer (a swing
+        /// consumed without the call - a bare harness - decides it then). False when the action is not a charge.
+        /// </summary>
+        public bool DecideChargeAtClosestValidTarget();
+
+        /// <summary>
+        /// #478 correction (0b): the closest-valid-target mark of the queued SHOT aimed at <paramref name="target"/> - the
+        /// next one to fire when it is aimed there, else the latest one queued at it; false when none is. Read by the
+        /// shooting extra-attack window (Takedown Shot: "when this model shoots ... against the target"), which runs
+        /// between the weapon / target choice and the volley, so its extra shot carries the chosen row's mark.
+        /// </summary>
+        public bool IsQueuedShotAtClosestValidTarget(DataBinding<UnitData> target);
+
+        /// <summary>
         /// Swaps the attacker and defender roles for the rest of this melee (Counter: the charged unit
         /// strikes first, the charger strikes back). Rebuilds the available-weapon pool from the new
         /// attacker and clears the charging flag — the new (formerly defending) attacker is not charging.
@@ -579,6 +596,21 @@ namespace FDG.Stages
 
         public void ClearPendingAttacks() => _pendingAttacks.Clear();
 
+        public bool IsQueuedShotAtClosestValidTarget(DataBinding<UnitData> target)
+        {
+            if (_isMelee || target == default) return false;
+            UnitID id = target.GetValue().ID;
+            bool Aimed((Weapon, int, int, DataBinding<UnitData>? Target, bool) pending) =>
+                pending.Target != null && pending.Target.GetValue().ID.Equals(id);
+
+            if (_pendingAttacks.Count > 0 && Aimed(_pendingAttacks[0])) return _pendingAttacks[0].Closest;
+            for (int i = _pendingAttacks.Count - 1; i >= 0; i--)
+            {
+                if (Aimed(_pendingAttacks[i])) return _pendingAttacks[i].Closest;
+            }
+            return false;
+        }
+
         public bool TryPeekPendingAttack(out Weapon weapon, out DataBinding<UnitData>? target)
         {
             if (_pendingAttacks.Count == 0)
@@ -678,14 +710,14 @@ namespace FDG.Stages
                 markerSpends: MarkerSpends,
                 // #478: a shot carries the chooser's decision; the charger's swing the charge's own (judged once per
                 // defender from the activation-start snapshot); a strike-back or a Countered charge has none.
-                isClosestValidTarget: _isMelee ? IsChargeAtClosestValidTarget() : closestShot);
+                isClosestValidTarget: _isMelee ? DecideChargeAtClosestValidTarget() : closestShot);
         }
 
         // #478: the charge half of "the closest valid target", decided once per defender (every weapon of the charge reads
         // the same answer) and announced in the log when the charger has a rule that reads it.
         private (UnitID Defender, bool Closest)? _chargeClosest;
 
-        private bool IsChargeAtClosestValidTarget()
+        public bool DecideChargeAtClosestValidTarget()
         {
             if (!_isCharging || _activationContext == null || DefendingUnit == default) return false;
 

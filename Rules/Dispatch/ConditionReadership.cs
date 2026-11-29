@@ -22,24 +22,45 @@ namespace FDG.Rules.Dispatch;
 public static class ConditionReadership
 {
     /// <summary>The display names (requested name, else the definition's) of the rules that read a
-    /// <see cref="Condition.AttackingClosestValidTarget"/>, in walk order, without repeats. Empty when none.</summary>
-    public static IReadOnlyList<string> ClosestTargetReaders(IUnit unit, IRuleResolver? resolver) =>
-        Readers(unit, condition => condition is Condition.AttackingClosestValidTarget, resolver);
+    /// <see cref="Condition.AttackingClosestValidTarget"/>, in walk order, without repeats. Empty when none.
+    /// <paramref name="includeUnpickedOptions"/>: see <see cref="Readers"/>.</summary>
+    public static IReadOnlyList<string> ClosestTargetReaders(IUnit unit, IRuleResolver? resolver,
+        bool includeUnpickedOptions = false) =>
+        Readers(unit, condition => condition is Condition.AttackingClosestValidTarget, resolver, includeUnpickedOptions);
 
-    /// <summary>The rules of <paramref name="unit"/> (see the type summary for "of") whose conditions contain a leaf
-    /// matching <paramref name="isLeaf"/>.</summary>
-    public static IReadOnlyList<string> Readers(IUnit unit, Func<Condition, bool> isLeaf, IRuleResolver? resolver)
+    /// <summary>
+    /// The rules of <paramref name="unit"/> (see the type summary for "of") whose conditions contain a leaf matching
+    /// <paramref name="isLeaf"/> - and that can actually apply to it now (#478 correction 0d, so "read by ..." is
+    /// truthful):
+    /// <list type="bullet">
+    /// <item>an Enhanced rule whose base the unit does not hold is inert and is not named (its
+    /// <see cref="EnhancedRuleGate.GateRuleNames"/> - "Enhanced Brutal" on a unit without Brutal);</item>
+    /// <item>a rule reached only as an UNPICKED option of a self-targeted pick (<see cref="Effect.AddRule"/> on an
+    /// activated ability: the Versatile Warrior / Watchborn helpers) is named only when
+    /// <paramref name="includeUnpickedOptions"/> - a pick that was made is a RuleGrant token and is named either way.
+    /// The log and the targeting request ask for what applies now (false); the Combat Calculator, which offers an input a
+    /// pick could make relevant, asks for what could (true).</item>
+    /// </list>
+    /// </summary>
+    public static IReadOnlyList<string> Readers(IUnit unit, Func<Condition, bool> isLeaf, IRuleResolver? resolver,
+        bool includeUnpickedOptions = false)
     {
-        var names = new List<string>();
+        var candidates = new List<(string Name, SpecialRuleDefinition Definition)>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // Granted names already walked, per kind: a name first met as an unpicked option is walked again once a grant
+        // token shows it was picked.
+        var visitedHeld = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var visitedOption = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // Every rule the unit holds (attached, granted, an aura's) - what an Enhanced gate is checked against.
+        var heldNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var heldDefinitions = new List<SpecialRuleDefinition>();
 
         void Rules(IReadOnlyList<ResolvedRule> rules)
         {
             foreach (ResolvedRule rule in rules)
             {
                 Definition(string.IsNullOrEmpty(rule.RequestedName) ? rule.Definition.Name : rule.RequestedName,
-                    rule.Definition);
+                    rule.Definition, held: true);
             }
         }
 
@@ -48,33 +69,39 @@ public static class ConditionReadership
             if (resolver == null) return;
             foreach (Token grant in tokens.GetAllTokens(TokenType.RuleGrant))
             {
-                if (grant.Payload is TokenPayload.RuleGrant payload) Granted(payload.RuleName);
+                if (grant.Payload is TokenPayload.RuleGrant payload) Granted(payload.RuleName, held: true);
             }
         }
 
-        void Granted(string ruleName)
+        void Granted(string ruleName, bool held)
         {
-            if (resolver == null || !visited.Add(ruleName)) return;
-            if (resolver.TryResolve(ruleName, out ResolvedRule resolved)) Definition(ruleName, resolved.Definition);
+            if (resolver == null || !(held ? visitedHeld : visitedOption).Add(ruleName)) return;
+            if (resolver.TryResolve(ruleName, out ResolvedRule resolved)) Definition(ruleName, resolved.Definition, held);
         }
 
-        void Definition(string name, SpecialRuleDefinition definition)
+        void Definition(string name, SpecialRuleDefinition definition, bool held)
         {
+            if (held)
+            {
+                heldNames.Add(name);
+                heldNames.Add(definition.Name);
+                heldDefinitions.Add(definition);
+            }
             bool reads = false;
             foreach (HookEntry hook in definition.Passive) reads |= Contains(hook.Condition, isLeaf);
             foreach (ActivatedAbility ability in definition.Activated) reads |= Contains(ability.AvailableWhen, isLeaf);
-            if (reads && seen.Add(name)) names.Add(name);
+            if (reads && (held || includeUnpickedOptions) && seen.Add(name)) candidates.Add((name, definition));
 
             if (resolver == null) return;
             foreach (HookEntry hook in definition.Passive)
             {
-                if (hook.Effect is Effect.Aura aura) Granted(aura.RuleName);
+                if (hook.Effect is Effect.Aura aura) Granted(aura.RuleName, held);
             }
             foreach (ActivatedAbility ability in definition.Activated)
             {
                 if (ability.Effect is Effect.AddRule add && ability.TargetSelector.TargetAffinity == ETargetAffinity.Self)
                 {
-                    Granted(add.RuleName);
+                    Granted(add.RuleName, held: false); // an option until picked; a pick is a RuleGrant token
                 }
             }
         }
@@ -88,7 +115,26 @@ public static class ConditionReadership
             foreach (Weapon weapon in model.Weapons) Rules(weapon.RuleDefinitions);
         }
 
+        var names = new List<string>(candidates.Count);
+        foreach ((string name, SpecialRuleDefinition definition) in candidates)
+        {
+            IReadOnlyList<string> gates = EnhancedRuleGate.GateRuleNames(definition);
+            if (gates.Count > 0 && !AnyHeld(gates)) continue; // inert: its base is not on the unit
+            names.Add(name);
+        }
         return names;
+
+        bool AnyHeld(IReadOnlyList<string> gates)
+        {
+            foreach (string gate in gates)
+            {
+                if (heldNames.Contains(gate)) return true;
+                // A one-activation helper gate (Enhanced Watchborn on "Watchborn (Precision)"): an unpicked option of a
+                // held rule counts only when options are asked for.
+                if (includeUnpickedOptions && EnhancedRuleGate.GrantingRule(gate, heldDefinitions) != null) return true;
+            }
+            return false;
+        }
     }
 
     private static bool Contains(Condition condition, Func<Condition, bool> isLeaf) => condition switch

@@ -6,6 +6,7 @@ using FDG.Rules.Dispatch;
 using FDG.Rules.Dispatch.Contexts;
 using FDG.Rules.Foundation;
 using FDG.Rules.Serialization;
+using FDG.Rules.Tokens;
 using FDG.Tests.RulesHarness;
 using NUnit.Framework;
 
@@ -200,6 +201,35 @@ namespace FDG.Tests
             Assert.That(ConditionReadership.ClosestTargetReaders(unit, harness.Resolver),
                 Is.EqualTo(new[] { "Brutal", "Enhanced Brutal" }));
             Assert.That(ConditionReadership.ClosestTargetReaders(_attacker, harness.Resolver), Is.Empty);
+        }
+
+        // #478 correction 0d: "read by ..." names only what can apply. An unpicked Versatile option is not named (the pick
+        // is what grants it); a made pick is (a RuleGrant token); an Enhanced rule without its base is inert.
+        [Test]
+        public void TheReaders_NameAPickOnlyOnceMade_AndNoInertEnhancedRule()
+        {
+            var harness = new TestRuleHarness();
+            harness.Register(ClosestTarget361Definitions.Pick());
+            harness.Register(ClosestTarget361Definitions.PickPiercing());
+            harness.Register(ClosestTarget361Definitions.PickPrecision());
+            harness.Register(ClosestTarget361Definitions.EnhancedPick());
+            harness.Register(ClosestTarget361Definitions.EnhancedExtraHit());
+
+            IUnit versatile = harness.BuildUnit("P1", 1, "Versatile Warrior", "Enhanced Versatile Warrior");
+            Assert.That(ConditionReadership.ClosestTargetReaders(versatile, harness.Resolver), Is.Empty,
+                "nothing picked yet: neither helper applies, so the Enhanced complement has no base either");
+            Assert.That(ConditionReadership.ClosestTargetReaders(versatile, harness.Resolver, includeUnpickedOptions: true),
+                Is.EquivalentTo(new[] { "Enhanced Versatile Warrior", "Versatile Warrior (Piercing)",
+                    "Versatile Warrior (Precision)" }), "what a pick COULD make relevant (the Calculator's question)");
+
+            versatile.Tokens.AddToken(new Token(TokenType.RuleGrant, 1, new TokenClearTrigger.ManualOnly(),
+                Payload: new TokenPayload.RuleGrant("Versatile Warrior (Precision)", ELifetime.ThisActivation)));
+            Assert.That(ConditionReadership.ClosestTargetReaders(versatile, harness.Resolver),
+                Is.EquivalentTo(new[] { "Enhanced Versatile Warrior", "Versatile Warrior (Precision)" }), "the pick made");
+
+            IUnit enhancedOnly = harness.BuildUnit("P1", 1, "Enhanced Brutal");
+            Assert.That(ConditionReadership.ClosestTargetReaders(enhancedOnly, harness.Resolver), Is.Empty,
+                "Enhanced Brutal without Brutal is inert");
         }
 
         private static SpecialRuleDefinition Probe(EHookID hook, Condition condition) => new("Probe",

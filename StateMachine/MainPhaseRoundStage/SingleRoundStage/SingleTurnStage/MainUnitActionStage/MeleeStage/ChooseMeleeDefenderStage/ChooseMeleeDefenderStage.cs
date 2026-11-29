@@ -111,6 +111,9 @@ namespace FDG.Stages
                 //Set the defender on the context.
                 GameContext.Log($"Chose {defender.GetValue().Name} as defender.");
                 context.SetDefender(defender);
+                // #478 correction (0d): the charge's closest-valid-target judgement is made (and logged, for a reader)
+                // here, as the charge's target is fixed - before the Impact hits, so the log reads in order.
+                context.DecideChargeAtClosestValidTarget();
                 await OnDefenderChosen.Activate(context);
             }
 

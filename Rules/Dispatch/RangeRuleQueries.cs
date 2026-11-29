@@ -26,12 +26,16 @@ namespace FDG.Rules.Dispatch
         /// stays 6", a 4" gun stays 4"). Never below 0. A charge-only range rule (Melee Shrouding: delta 0) leaves
         /// shooting alone. Per-weapon (#027): the firing weapon's own rules are evaluated alongside the attacker's
         /// unit rules. Non-logging — safe to call per-frame while building UI.
+        /// <para>#479: <paramref name="assumed"/> - the #459 read-only token overlay, for an estimator asking "as if the
+        /// defender had moved" (OPR 3.6.1 Darkborn / Ranged Shrouding only shrink the range while it has not). Null on
+        /// every live path.</para>
         /// </summary>
-        public static float EffectiveRange(IUnit attacker, IWeapon weapon, IUnit defender, RuleEvaluator evaluator)
+        public static float EffectiveRange(IUnit attacker, IWeapon weapon, IUnit defender, RuleEvaluator evaluator,
+            AssumedTokens? assumed = null)
         {
             var fold = new RangeFold();
             foreach ((RuleOperation op, string _) in evaluator.EvaluateAllNamed(
-                         new RangeModifierContext(attacker),
+                         new RangeModifierContext(attacker), assumed,
                          RuleParticipant.Actor(attacker, weapon),
                          // #183: the defender's living models surface a joined hero's relocated Ranged
                          // Shrouding / Darkborn (Defensive), gated by MostModelsHaveThisRule.
@@ -86,12 +90,14 @@ namespace FDG.Rules.Dispatch
         /// the charger's own charge range is already in the budget the caller passes
         /// (<see cref="OwnChargeRangeDelta"/>). Read by <see cref="MovementRuleQueries.EffectiveChargeDistanceAgainst"/>.
         /// </summary>
+        /// <para>#479: <paramref name="assumed"/> as on <see cref="EffectiveRange"/> (Melee Shrouding / Darkborn's charge
+        /// half is gated on the target not having moved).</para>
         internal static (int Positive, int Negative, int Floor) TargetChargeRangeModifiers(IUnit charger, IUnit target,
-            RuleEvaluator evaluator)
+            RuleEvaluator evaluator, AssumedTokens? assumed = null)
         {
             var fold = new RangeFold();
             foreach ((RuleOperation op, string _) in evaluator.EvaluateAllNamed(
-                         new RangeModifierContext(charger),
+                         new RangeModifierContext(charger), assumed,
                          RuleParticipant.Subject(target, models: HeroStatRules.LivingModels(target))))
             {
                 if (op is RuleOperation.ApplyRangeModifier rangeModifier)

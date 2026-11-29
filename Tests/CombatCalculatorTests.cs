@@ -134,6 +134,34 @@ namespace FDG.Tests
         }
 
         [Test]
+        public void ADefenderMoved_DropsRangedShroudingsMinusFour_AndAReaderHeldByAuraCounts()
+        {
+            // #479: OPR 3.6.1 Ranged Shrouding (catalog): "as long as they haven't activated and moved during their
+            // activation this round, ... the enemy unit gets -4" range". The tick stamps the real token; a defender that
+            // only carries Ranged Shrouding AURA holds the reader by grant, and the report must still offer the tick.
+            ArmyListFile shooters = Army(Unit("Shooters", 10, 4, 4, Rifle(10)));
+            ArmyListFile veiled = Army(Unit("Veiled", 10, 4, 4, rules: new[] { "Ranged Shrouding" }));
+            ArmyListFile auraVeiled = Army(Unit("Veiled", 10, 4, 4, rules: new[] { "Ranged Shrouding Aura" }));
+
+            CombatReport held = CombatCalculator.Run(shooters, veiled, new CombatSituation(DistanceInches: 22f));
+            CombatReport moved = CombatCalculator.Run(shooters, veiled,
+                new CombatSituation(DistanceInches: 22f, DefenderMoved: true));
+            CombatReport auraHeld = CombatCalculator.Run(shooters, auraVeiled, new CombatSituation(DistanceInches: 22f));
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(held.Volleys[0].EffectiveRangeInches, Is.EqualTo(20f), "unmoved: 24 - 4");
+                Assert.That(held.Volleys[0].InRange, Is.False, "so a 22\" target is out of reach");
+                Assert.That(moved.Volleys[0].EffectiveRangeInches, Is.EqualTo(24f), "moved: the full range");
+                Assert.That(moved.Volleys[0].InRange, Is.True);
+                Assert.That(held.DefenderMovedMatters, Is.True);
+                Assert.That(auraHeld.Volleys[0].EffectiveRangeInches, Is.EqualTo(20f), "the aura confers the rule");
+                Assert.That(auraHeld.DefenderMovedMatters, Is.True,
+                    "the readership walk follows the grant, so the tick is offered");
+            });
+        }
+
+        [Test]
         public void ToughIsApplied_SoAModelCanSoakMoreThanOneWound()
         {
             // The regression this guards: GameBootstrap.CreateArmy does NOT run the unit-creation rules,

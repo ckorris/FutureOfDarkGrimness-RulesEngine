@@ -50,7 +50,9 @@ namespace FDG.Ai.Tactician
         // nearest attractive goal) + its longest effective weapon range against us - both feed
         // the arriving-pressure term. Endpoint-independent, computed lazily per activation.
         private readonly Dictionary<DataReference, Position> _enemyProjected = new();
-        private readonly Dictionary<DataReference, float> _enemyMaxRange = new();
+        // #479: keyed on the defender-moved assumption too - against a 3.6.1 Darkborn active unit the enemy's reach is
+        // longer once we have moved, and ShotEstimate's shortcut must agree with the estimate it skips.
+        private readonly Dictionary<(DataReference, bool?), float> _enemyMaxRange = new();
         private readonly Dictionary<DataReference, float> _ourMaxRange = new();
         // Round-scaled projected-objective deficit in [-1, 1] (positive = losing the race) -
         // the risk-posture tilt. Endpoint-independent, computed lazily per activation.
@@ -1795,7 +1797,8 @@ namespace FDG.Ai.Tactician
             // #474 perf: beyond the shooter's longest effective range every weapon batch fails the estimate's own
             // range gate (the same comparison, per weapon), so the answer is Zero without walking the batches.
             // The memo below keys on the exact distance and so almost never hits (7% measured); this does.
-            float longest = incoming ? EnemyMaxRangeAgainstUs(enemyBinding) : OurMaxRangeAgainst(enemyBinding);
+            float longest = incoming ? EnemyMaxRangeAgainstUs(enemyBinding, context.DefenderMoved)
+                : OurMaxRangeAgainst(enemyBinding);
             if (longest < context.DistanceInches) return AttackEstimate.Zero;
 
             float distance = context.DistanceInches;
@@ -2371,12 +2374,19 @@ namespace FDG.Ai.Tactician
         // Longest effective weapon range this enemy has against the active unit - the cheap
         // precheck that keeps the arriving-pressure term from paying a CombatMath estimate for
         // every distant enemy at every candidate endpoint.
-        private float EnemyMaxRangeAgainstUs(DataBinding<UnitData> enemyBinding)
+        // #479: defenderMoved is the incoming estimate's AttackContext.DefenderMoved (the #459 assumption about us).
+        private float EnemyMaxRangeAgainstUs(DataBinding<UnitData> enemyBinding, bool? defenderMoved = null)
         {
-            if (_enemyMaxRange.TryGetValue(enemyBinding.Reference, out float cached)) return cached;
-            float range = TacticalAnalysis.MaxWeaponRange(
-                enemyBinding.GetValue(), _activeUnit!.GetValue(), _evaluator);
-            _enemyMaxRange[enemyBinding.Reference] = range;
+            if (_enemyMaxRange.TryGetValue((enemyBinding.Reference, defenderMoved), out float cached)) return cached;
+            UnitData self = _activeUnit!.GetValue();
+            AssumedTokens? assumed = defenderMoved switch
+            {
+                true => AssumedTokens.Present(self, Rules.Foundation.TokenType.MovedThisRound),
+                false => AssumedTokens.Absent(self, Rules.Foundation.TokenType.MovedThisRound),
+                null => null,
+            };
+            float range = TacticalAnalysis.MaxWeaponRange(enemyBinding.GetValue(), self, _evaluator, assumed);
+            _enemyMaxRange[(enemyBinding.Reference, defenderMoved)] = range;
             return range;
         }
 

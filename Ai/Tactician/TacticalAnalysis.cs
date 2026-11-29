@@ -82,10 +82,11 @@ namespace FDG.Ai.Tactician
         /// movement rules, e.g. Fast) further modified by target-conditioned rules (Melee Shrouding
         /// etc.) - composed exactly as DefinePathStage does (budget in, per-target query on top).
         /// </summary>
+        /// <para>#479: <paramref name="assumed"/> - the #459 overlay (the target "as if it had moved").</para>
         public static float ChargeDistanceAgainst(IUnit charger, IUnit target, RuleEvaluator evaluator,
-            IReadOnlyList<ITerrain>? terrain = null) =>
+            IReadOnlyList<ITerrain>? terrain = null, AssumedTokens? assumed = null) =>
             MovementRuleQueries.EffectiveChargeDistanceAgainst(
-                charger, target, ChargeBudget(charger, evaluator, terrain), evaluator);
+                charger, target, ChargeBudget(charger, evaluator, terrain), evaluator, assumed);
 
         /// <summary>
         /// How far away the charger is genuinely DANGEROUS (#191 A5-6): its charge budget plus the
@@ -108,9 +109,12 @@ namespace FDG.Ai.Tactician
         /// a conversion rule turns into a pass (No Retreat) counts as a pass when the test's failure would Shake or
         /// Rout (<paramref name="failureCausesShakenOrRout"/>).
         /// </summary>
+        /// <para>#479: <paramref name="assumed"/> - the #459 overlay for the tested unit's hypothetical state: OPR 3.6.1
+        /// Hive Bond / Hold the Line / Valiant give +1 to every Morale Test only while the unit has not moved, so a caller
+        /// pricing a test the unit takes after a move it is weighing passes "as if moved". Null = live tokens.</para>
         public static float MoralePassChance(ITableState tableState, RuleEvaluator evaluator, IUnit unit,
             EMoraleTestCause cause, float? shotFromInches = null, float? chargedFromInches = null,
-            bool failureCausesShakenOrRout = true)
+            bool failureCausesShakenOrRout = true, AssumedTokens? assumed = null)
         {
             if (unit.Tokens.HasToken(TokenType.Shaken))
                 return failureCausesShakenOrRout && HasMoraleConversion(evaluator, unit) ? 1f : 0f;
@@ -118,7 +122,8 @@ namespace FDG.Ai.Tactician
             int quality = MoraleUtilities.ResolveMoraleQuality(tableState, unit).Quality;
             var modifiers = new RollModifierSink();
             modifiers.ApplyFrom(evaluator.EvaluateAllNamed(
-                    new PreMoraleTestContext(unit, shotFromInches, chargedFromInches, cause), RuleParticipant.Actor(unit))
+                    new PreMoraleTestContext(unit, shotFromInches, chargedFromInches, cause), assumed,
+                    RuleParticipant.Actor(unit))
                 .Select(tagged => tagged.Op).ToList());
             int rollNeeded = DiceUtilities.ClampSuccessRollNeeded(quality - modifiers.Net(ERollKind.Morale)
                 - GrantedRollModifiers.PeekNet(unit, ERollKind.Morale));
@@ -281,11 +286,14 @@ namespace FDG.Ai.Tactician
         }
 
         /// <summary>The longest effective reach among the unit's ranged weapons against this target (0 if none).</summary>
-        public static float MaxWeaponRange(IUnit unit, IUnit target, RuleEvaluator evaluator)
+        /// <para>#479: <paramref name="assumed"/> - the #459 overlay (the target "as if it had moved"), for an estimate
+        /// whose range gate must agree with the volley it shortcuts.</para>
+        public static float MaxWeaponRange(IUnit unit, IUnit target, RuleEvaluator evaluator,
+            AssumedTokens? assumed = null)
         {
             float best = 0f;
             foreach (Weapon weapon in unit.GetRangedWeapons())
-                best = Math.Max(best, RangeRuleQueries.EffectiveRange(unit, weapon, target, evaluator));
+                best = Math.Max(best, RangeRuleQueries.EffectiveRange(unit, weapon, target, evaluator, assumed));
             return best;
         }
 

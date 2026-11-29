@@ -101,18 +101,22 @@ namespace FDG.Rules.Dispatch
         /// per-frame while building UI. Note this is the per-target value; the engine applies it conservatively
         /// (worst case among reachable enemies) because a charge's target isn't pinned until the move ends (see #029).
         /// </summary>
+        /// <para>#479: <paramref name="assumed"/> - the #459 read-only token overlay for an estimator (the target
+        /// "as if it had moved": OPR 3.6.1 Melee Shrouding / Darkborn only shorten the charge while it has not). Null on
+        /// every live path.</para>
         public static float EffectiveChargeDistanceAgainst(IUnit charger, IUnit target, float baseChargeInches,
-            RuleEvaluator evaluator)
+            RuleEvaluator evaluator, AssumedTokens? assumed = null)
         {
             var __probe = global::FDG.Ai.Tactician.Search.SearchTiming.Start();
             try
             {
-            (int positive, int negative, int floor) = RangeRuleQueries.TargetChargeRangeModifiers(charger, target, evaluator);
+            (int positive, int negative, int floor) =
+                RangeRuleQueries.TargetChargeRangeModifiers(charger, target, evaluator, assumed);
             float buff = positive;
             float reduction = negative;
             float minimum = floor;
             foreach ((RuleOperation op, string _) in evaluator.EvaluateAllNamed(
-                         new ChargeDeclaredContext(charger, target, baseChargeInches),
+                         new ChargeDeclaredContext(charger, target, baseChargeInches), assumed,
                          RuleParticipant.Actor(charger),
                          // #183: the charged unit's living models surface a joined hero's relocated Melee
                          // Shrouding / Darkborn (Defensive) charge debuff, gated by MostModelsHaveThisRule.

@@ -152,10 +152,14 @@ namespace FDG.Ai.Tactician
                 ? context with { IsMelee = false, IsCharging = false }
                 : context;
 
+            // #479: the range gate reads the defender under the same assumption as the volley it gates - OPR 3.6.1
+            // Darkborn / Ranged Shrouding shrink the shooter's range only while the defender has not moved, so a move
+            // candidate priced "as moved" must not keep the -4" its move forfeits.
+            AssumedTokens? defenderAssumed = DefenderAssumptions(defender.GetValue(), context);
             foreach ((Weapon weapon, int count) in WeaponBatches(attacker.GetValue(), melee: false))
             {
                 float reach = RangeRuleQueries.EffectiveRange(
-                    attacker.GetValue(), weapon, defender.GetValue(), evaluator);
+                    attacker.GetValue(), weapon, defender.GetValue(), evaluator, defenderAssumed);
                 DistanceThresholdProbe.Note(reach); // #474: the estimate's own distance gate (see the probe's contract)
                 if (reach < context.DistanceInches) continue;
 

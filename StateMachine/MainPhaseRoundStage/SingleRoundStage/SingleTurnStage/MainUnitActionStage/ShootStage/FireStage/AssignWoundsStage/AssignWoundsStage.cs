@@ -58,9 +58,9 @@ namespace FDG.Stages
 
             // #042 save-reroll rules (Bane): the defender re-rolls its highest unmodified saves, turning
             // saved dice into possible failures. The threshold is normally the unmodified max (6); a Boost
-            // variant widens it to 5-6 (#197), as do OPR 3.6's "re-roll successful unmodified Defense results of
-            // 5-6" rules (#431 Fragment / Obliterate / Reap). Only SUCCESSFUL saves are ever re-rolled: the
-            // loop walks the successful groups, so a natural 5 that already failed (Defense 6+, or AP) stays put.
+            // variant widens it to 5-6 (#197), and OPR 3.6.1's "re-roll successful unmodified Defense results of
+            // 4-6" rules to 4-6 (#431 / #477 Fragment / Obliterate / Reap). Only SUCCESSFUL saves are ever re-rolled:
+            // the loop walks the successful groups, so a natural 4 or 5 that already failed (Defense 6+, or AP) stays put.
             // Re-roll each successful group's qualifying count and add the new failures to the wound total -
             // done BEFORE Deadly multiplies, since it finalizes the saves.
             RerollSink rerollSink = new RerollSink();

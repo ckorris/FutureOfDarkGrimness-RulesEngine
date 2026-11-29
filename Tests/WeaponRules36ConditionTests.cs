@@ -105,10 +105,10 @@ namespace FDG.Tests
         [Test]
         public void DefenseMajority_CountsAJoinedHeroAsOneModelWithItsOwnDefense()
         {
-            // 2 grunts at Defense 5 + a Defense 2 hero: 2 of 3 are in 5..6, so Fragment's gate holds; once a grunt
-            // dies it is 1 of 2 - no longer most.
+            // 2 grunts at Defense 5 + a Defense 2 hero: 2 of 3 are in 4..6, so Fragment's gate (OPR 3.6.1, #477) holds;
+            // once a grunt dies it is 1 of 2 - no longer most.
             (UnitData host, List<ModelData> grunts) = JoinedHeroUnit(gruntCount: 2, gruntDefense: 5, heroDefense: 2);
-            var fragmentGate = new Condition.TargetMostModelsDefenseInRange(5, 6);
+            var fragmentGate = new Condition.TargetMostModelsDefenseInRange(4, 6);
             var punctureGate = new Condition.TargetMostModelsDefenseInRange(2, 3);
 
             Assert.That(Evaluate(fragmentGate, host), Is.True);

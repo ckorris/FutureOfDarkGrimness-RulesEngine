@@ -602,7 +602,7 @@ public abstract record Condition
     /// <summary>
     /// #431: true when a strict majority of the target's LIVING models have a Defense between
     /// <see cref="MinDefense"/>+ and <see cref="MaxDefense"/>+ inclusive - "when attacking units where most models
-    /// have Defense 5+ to Defense 6+" (Fragment: 5..6) / "Defense 2+ to Defense 3+" (Puncture: 2..3). The values
+    /// have Defense 4+ to Defense 6+" (Fragment: 4..6 since OPR 3.6.1, #477) / "Defense 2+ to Defense 3+" (Puncture: 2..3). The values
     /// are the save numbers, so 2 is the best Defense; the order of the two fields does not matter.
     /// <para>
     /// Per model: the rank and file have the unit's Defense, a joined hero its own

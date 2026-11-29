@@ -53,10 +53,11 @@ namespace FDG.Tests
             new HookEntry(EHookID.Shooting_OnHitRollComplete, new Condition.UnmodifiedRollEquals(6),
                 new Effect.PerHitSaveModifier(OnRollValue: 6, Delta: -2), ELifetime.ThisAttack));
 
+        // #477: OPR 3.6.1 widened the band and the re-roll to 4 (3.6.0: Defense 5+ to 6+, results of 5-6).
         public static SpecialRuleDefinition Fragment { get; } = Weapon("Fragment",
-            "When attacking units where most models have Defense 5+ to Defense 6+, the target must re-roll " +
-            "successful unmodified Defense results of 5-6.",
-            Reroll(new Condition.TargetMostModelsDefenseInRange(5, 6), 5));
+            "When attacking units where most models have Defense 4+ to Defense 6+, the target must re-roll " +
+            "successful unmodified Defense results of 4-6.",
+            Reroll(new Condition.TargetMostModelsDefenseInRange(4, 6), 4));
 
         public static SpecialRuleDefinition Puncture { get; } = Weapon("Puncture",
             "Ignores Regeneration, and when attacking units where most models have Defense 2+ to Defense 3+, this " +
@@ -65,8 +66,8 @@ namespace FDG.Tests
 
         public static SpecialRuleDefinition Obliterate { get; } = Weapon("Obliterate",
             "Ignores Regeneration, and when attacking units where most models have Tough(3) or higher, the target " +
-            "must re-roll successful unmodified Defense results of 5-6.",
-            IgnoreRegeneration, Reroll(new Condition.TargetMajorityHasTough(3), 5));
+            "must re-roll successful unmodified Defense results of 4-6.",
+            IgnoreRegeneration, Reroll(new Condition.TargetMajorityHasTough(3), 4));
 
         public static SpecialRuleDefinition Decimate { get; } = Weapon("Decimate",
             "When attacking units with more than half of their total size or Tough value (for single-model units), " +
@@ -93,8 +94,8 @@ namespace FDG.Tests
 
         public static SpecialRuleDefinition Reap { get; } = Weapon("Reap",
             "When attacking units that are Shaken or Fatigued, the target must re-roll successful unmodified " +
-            "Defense results of 5-6.",
-            Reroll(new Condition.TargetShakenOrFatigued(), 5));
+            "Defense results of 4-6.",
+            Reroll(new Condition.TargetShakenOrFatigued(), 4));
 
         public static SpecialRuleDefinition Scourge { get; } = Weapon("Scourge",
             "For each unmodified result of 1 to block hits, enemies count as having taken 2 extra wounds when " +

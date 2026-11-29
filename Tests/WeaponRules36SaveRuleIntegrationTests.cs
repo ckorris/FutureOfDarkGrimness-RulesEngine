@@ -10,13 +10,15 @@ namespace FDG.Tests
 {
     // #431 - the save-side half of the OPR 3.6 weapon-rule family, through the REAL AssignWoundsStage (the
     // RerollThresholdRuleIntegrationTests setup): the "re-roll unmodified Defense results of 6" rules (Smash,
-    // Decimate), the "re-roll successful unmodified Defense results of 5-6" rules (Fragment, Obliterate, Reap) and
+    // Decimate), the "re-roll successful unmodified Defense results of 4-6" rules (Fragment, Obliterate, Reap - 5-6
+    // until OPR 3.6.1, #477) and
     // the "ignores Regeneration" facet (Anti-Regen, Puncture, Obliterate, Disintegrate). Each rule gets a case where
     // its gate is met and a control where it is not.
     //
     // The fixture hands the stage one failed save (a natural 1) and two successful ones (a natural 5 and a natural
     // 6) at save-needed 4. ProbabilisticDiceRoller makes every re-roll exact: N re-rolled dice at save-needed 4
     // yield N x 3/6 new wounds. So 1.0 = nothing re-rolled, 1.5 = the 6 re-rolled, 2.0 = the 5 and the 6 re-rolled.
+    // The 4-6 cases pass their own faces (and save-needed) and say the arithmetic beside them.
     // That is the histogram-mode (#100) run for the family.
     [TestFixture]
     public class WeaponRules36SaveRuleIntegrationTests
@@ -85,49 +87,78 @@ namespace FDG.Tests
             Assert.That(Wounds, Is.EqualTo(1f).Within(0.0001f));
         }
 
-        // --- Fragment: most models Defense 5+ to 6+ ----------------------------------------------------------
+        // --- Fragment: most models Defense 4+ to 6+ (OPR 3.6.1, #477; 3.6.0 was 5+ to 6+, re-rolling 5-6) ----------
 
         [Test]
-        public async Task Fragment_VersusDefense5_RerollsTheFiveAndTheSix()
+        public async Task Fragment_VersusDefense4_RerollsTheFourTheFiveAndTheSix()
         {
-            await RunSaves(WeaponWith(WeaponRules36Definitions.Fragment), MakeDefender(defense: 5), distance: 10f);
+            // Saved {4, 5, 6} at 4+: all three go back in the cup - 1 + 3 x 3/6.
+            await RunSaves(WeaponWith(WeaponRules36Definitions.Fragment), MakeDefender(defense: 4), distance: 10f,
+                savedFaces: new[] { 4, 5, 6 });
 
-            Assert.That(Wounds, Is.EqualTo(2f).Within(0.0001f), "Defense 5+ is in the 5+..6+ band - re-roll 5-6");
+            Assert.That(Wounds, Is.EqualTo(2.5f).Within(0.0001f), "Defense 4+ is in the 4+..6+ band - re-roll 4-6");
         }
 
         [Test]
-        public async Task Fragment_VersusDefense4_RerollsNothing()
+        public async Task Fragment_VersusDefense5_RerollsTheSavedFiveAndSix()
         {
-            await RunSaves(WeaponWith(WeaponRules36Definitions.Fragment), MakeDefender(defense: 4), distance: 10f);
+            // Defense 5+: the natural 4 failed already; the saved 5 and 6 are re-rolled at 5+ - 2 + 2 x 4/6.
+            await RunSaves(WeaponWith(WeaponRules36Definitions.Fragment), MakeDefender(defense: 5), distance: 10f,
+                failedFaces: new[] { 1, 4 }, savedFaces: new[] { 5, 6 }, saveNeeded: 5);
 
-            Assert.That(Wounds, Is.EqualTo(1f).Within(0.0001f), "Defense 4+ is outside the band");
+            Assert.That(Wounds, Is.EqualTo(2f + 2f * 4f / 6f).Within(0.0001f));
         }
 
         [Test]
-        public async Task Fragment_OnlyRerollsSuccessfulFives()
+        public async Task Fragment_VersusDefense3_RerollsNothing()
         {
-            // "re-roll SUCCESSFUL unmodified Defense results of 5-6": against Defense 6+ a natural 5 already failed,
-            // so only the saved 6 goes back in the cup. Failed {1, 5}, saved {6}, save-needed 6: 2 wounds + 1 x 5/6.
+            // The new lower edge: Defense 3+ is outside the band, so even the saved 4-6 stand.
+            await RunSaves(WeaponWith(WeaponRules36Definitions.Fragment), MakeDefender(defense: 3), distance: 10f,
+                savedFaces: new[] { 3, 4, 5, 6 }, saveNeeded: 3);
+
+            Assert.That(Wounds, Is.EqualTo(1f).Within(0.0001f), "Defense 3+ is outside the band");
+        }
+
+        [Test]
+        public async Task Fragment_ASavedUnmodifiedThree_IsNotRerolled_ASavedFourIs()
+        {
+            // A Defense 4+ unit saving on 3+ this roll (a +1 from cover): "unmodified Defense results of 4-6" - the
+            // saved natural 3 stands, the saved natural 4 is re-rolled at 3+ - 1 + 1 x 2/6.
+            await RunSaves(WeaponWith(WeaponRules36Definitions.Fragment), MakeDefender(defense: 4), distance: 10f,
+                savedFaces: new[] { 3, 4 }, saveNeeded: 3);
+
+            Assert.That(Wounds, Is.EqualTo(1f + 2f / 6f).Within(0.0001f), "the 3 stands, the 4 is re-rolled");
+        }
+
+        [Test]
+        public async Task Fragment_OnlyRerollsSuccessfulResults()
+        {
+            // "re-roll SUCCESSFUL unmodified Defense results of 4-6": against Defense 6+ a natural 4 and 5 already
+            // failed, so only the saved 6 goes back in the cup. Failed {1, 4, 5}, saved {6}, save-needed 6: 3 wounds +
+            // 1 x 5/6.
             await RunSaves(WeaponWith(WeaponRules36Definitions.Fragment), MakeDefender(defense: 6), distance: 10f,
-                failedFaces: new[] { 1, 5 }, savedFaces: new[] { 6 }, saveNeeded: 6);
+                failedFaces: new[] { 1, 4, 5 }, savedFaces: new[] { 6 }, saveNeeded: 6);
 
-            Assert.That(Wounds, Is.EqualTo(2f + 5f / 6f).Within(0.0001f), "the failed 5 is not re-rolled a second time");
+            Assert.That(Wounds, Is.EqualTo(3f + 5f / 6f).Within(0.0001f), "the failed 4 and 5 are not re-rolled a second time");
         }
 
         // --- Obliterate: most models Tough(3)+ ------------------------------------------------------------------
 
         [Test]
-        public async Task Obliterate_VersusToughThree_RerollsTheFiveAndTheSix()
+        public async Task Obliterate_VersusToughThree_RerollsTheFourTheFiveAndTheSix()
         {
-            await RunSaves(WeaponWith(WeaponRules36Definitions.Obliterate), MakeDefender(models: 3, tough: 3), distance: 10f);
+            await RunSaves(WeaponWith(WeaponRules36Definitions.Obliterate), MakeDefender(models: 3, tough: 3), distance: 10f,
+                savedFaces: new[] { 3, 4, 5, 6 }, saveNeeded: 3);
 
+            // Saved {3, 4, 5, 6} at 3+: the 3 stands, the 4-6 are re-rolled - 1 + 3 x 2/6.
             Assert.That(Wounds, Is.EqualTo(2f).Within(0.0001f));
         }
 
         [Test]
         public async Task Obliterate_VersusToughOne_RerollsNothing()
         {
-            await RunSaves(WeaponWith(WeaponRules36Definitions.Obliterate), MakeDefender(models: 3, tough: 1), distance: 10f);
+            await RunSaves(WeaponWith(WeaponRules36Definitions.Obliterate), MakeDefender(models: 3, tough: 1), distance: 10f,
+                savedFaces: new[] { 3, 4, 5, 6 }, saveNeeded: 3);
 
             Assert.That(Wounds, Is.EqualTo(1f).Within(0.0001f));
         }
@@ -174,20 +205,22 @@ namespace FDG.Tests
 
         [TestCase("Fatigued")]
         [TestCase("Shaken")]
-        public async Task Reap_VersusAShakenOrFatiguedUnit_RerollsTheFiveAndTheSix(string status)
+        public async Task Reap_VersusAShakenOrFatiguedUnit_RerollsTheFourTheFiveAndTheSix(string status)
         {
             DataBinding<UnitData> defender = MakeDefender();
             defender.GetValue().Tokens.AddToken(Rules.Tokens.TokenDefinitionCatalog.Create(new TokenType(status)));
 
-            await RunSaves(WeaponWith(WeaponRules36Definitions.Reap), defender, distance: 10f);
+            await RunSaves(WeaponWith(WeaponRules36Definitions.Reap), defender, distance: 10f,
+                savedFaces: new[] { 4, 5, 6 });
 
-            Assert.That(Wounds, Is.EqualTo(2f).Within(0.0001f));
+            Assert.That(Wounds, Is.EqualTo(2.5f).Within(0.0001f), "re-roll 4-6 (OPR 3.6.1; 3.6.0 was 5-6)");
         }
 
         [Test]
         public async Task Reap_VersusAFreshUnit_RerollsNothing()
         {
-            await RunSaves(WeaponWith(WeaponRules36Definitions.Reap), MakeDefender(), distance: 10f);
+            await RunSaves(WeaponWith(WeaponRules36Definitions.Reap), MakeDefender(), distance: 10f,
+                savedFaces: new[] { 4, 5, 6 });
 
             Assert.That(Wounds, Is.EqualTo(1f).Within(0.0001f));
         }

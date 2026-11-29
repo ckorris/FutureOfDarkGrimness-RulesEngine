@@ -36,7 +36,7 @@ namespace FDG.Stages
 
             // #042 Blast: the attacking weapon ignores cover — drop the bonus. Derived from the attacker's
             // rules via the shared query so the cover stage, targeting options, and movement options agree.
-            // #431: Anti-Cover, Demolish and Pierce ignore it too, so the log names the rule that did.
+            // #431: Ignores Cover (3.6.0 "Anti-Cover", renamed in 3.6.1 - #477), Demolish and Pierce ignore it too, so the log names the rule that did.
             if (bonus > 0 && SightRuleQueries.CoverIgnoreSource(
                     metaData.AttackingUnit.GetValue(), metaData.WeaponType, GameContext.RuleEvaluator,
                     metaData.AttackerMoved) is string ignoredBy)

@@ -12,7 +12,7 @@ namespace FDG.Tests
     // #431 - the hit/AP half of the OPR 3.6 weapon-rule family, through the REAL RollToHitStage and
     // DetermineSaveRollsNeededStage (the RendingRuleIntegrationTests setup): Pierce (both facets), Fracture (with
     // #418's Fatigue view), Puncture, Disintegrate, Destructive, Demolish and Purge - each with its gate met and a
-    // control - plus the cover-ignoring rules (Anti-Cover, Demolish, Pierce) through the REAL CoverCheckStage, and
+    // control - plus the cover-ignoring rules (Ignores Cover, Demolish, Pierce) through the REAL CoverCheckStage, and
     // Imprecise through the REAL DetermineHitRollStage. Units are Quality 4 / Defense 4, the weapon AP(0): the
     // base save threshold is 4, and every AP(+X) shows as 4 + X.
     [TestFixture]
@@ -228,18 +228,18 @@ namespace FDG.Tests
             Assert.That(await SaveNeeded(WeaponWith(WeaponRules36Definitions.Purge), MakeDefender(), 10f), Is.EqualTo(4));
         }
 
-        // --- Cover: Anti-Cover, Demolish, Pierce ----------------------------------------------------------------
+        // --- Cover: Ignores Cover, Demolish, Pierce -------------------------------------------------------------
 
         private static IEnumerable<TestCaseData> CoverIgnorers()
         {
-            yield return new TestCaseData("Anti-Cover");
+            yield return new TestCaseData("Ignores Cover");
             yield return new TestCaseData("Demolish");
             yield return new TestCaseData("Pierce");
         }
 
         private static SpecialRuleDefinition CoverRule(string name) => name switch
         {
-            "Anti-Cover" => WeaponRules36Definitions.AntiCover,
+            "Ignores Cover" => WeaponRules36Definitions.IgnoresCover,
             "Demolish" => WeaponRules36Definitions.Demolish,
             _ => WeaponRules36Definitions.Pierce,
         };

@@ -29,10 +29,11 @@ namespace FDG.Tests
             new(name, passive, System.Array.Empty<ActivatedAbility>(), ERuleScope.Weapon,
                 Valence: EValence.Positive, Description: description);
 
-        public static SpecialRuleDefinition AntiCover { get; } = Weapon("Anti-Cover",
+        // #477: OPR 3.6.1 renamed Anti-Cover / Anti-Regen (text unchanged).
+        public static SpecialRuleDefinition IgnoresCover { get; } = Weapon("Ignores Cover",
             "This weapon ignores Cover.", IgnoreCover);
 
-        public static SpecialRuleDefinition AntiRegen { get; } = Weapon("Anti-Regen",
+        public static SpecialRuleDefinition IgnoresRegeneration { get; } = Weapon("Ignores Regeneration",
             "This weapon ignores Regeneration.", IgnoreRegeneration);
 
         public static SpecialRuleDefinition Smash { get; } = Weapon("Smash",

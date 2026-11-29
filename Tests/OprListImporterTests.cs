@@ -442,6 +442,7 @@ public class OprListImporterTests
     // fetched 2026-10-30, served resolved against the live 3.6.0 book): an Anti-Gravity Tank whose loadout carries
     // an Assault cannon, the 3.6 Overrun melee weapon (attacks already multiplied: A4 = attacks 4, attacksMultiplier 4)
     // and two selected upgrades whose flat `cost` disagrees with the tank's own costs[] entry (55 vs 80, 65 vs 30).
+    // #477: the cannon's rule carries its OPR 3.6.1 name, Ignores Cover (3.6.0 "Anti-Cover", same rule id).
     private const string ListJson36 = """
     {
       "id": "UGDhJMMH0QBP", "name": "High Elf Fleets", "gameSystem": "gf", "pointsLimit": 3000,
@@ -452,8 +453,8 @@ public class OprListImporterTests
           "loadout": [
             { "id": "i6kCRfk3", "name": "Hull Shard Cannon", "type": "ArmyBookWeapon", "count": 1, "range": 12, "attacks": 3,
               "weaponId": "Oglu9AuE", "attacksMultiplier": 1, "originalCount": 1,
-              "label": "Hull Shard Cannon (12\", A3, Anti-Cover, Assault, Fracture)",
-              "specialRules": [ {"type":"ArmyBookRule","id":"efmjJPTe0Yzd","name":"Anti-Cover","label":"Anti-Cover"},
+              "label": "Hull Shard Cannon (12\", A3, Ignores Cover, Assault, Fracture)",
+              "specialRules": [ {"type":"ArmyBookRule","id":"efmjJPTe0Yzd","name":"Ignores Cover","label":"Ignores Cover"},
                                 {"type":"ArmyBookRule","id":"FF5ddXgx75lI","name":"Assault","label":"Assault"},
                                 {"type":"ArmyBookRule","id":"JSnFcm3SCiMD","name":"Fracture","label":"Fracture"} ] },
             { "id": "mmIw7lbH", "name": "Overrun", "type": "ArmyBookWeapon", "count": 1, "range": 0, "attacks": 4,
@@ -505,7 +506,7 @@ public class OprListImporterTests
         Assert.That(cannon.RangeInches, Is.EqualTo(12));
         Assert.That(cannon.SpecialRules, Is.EqualTo(new SpecialRuleEntry[]
         {
-            new SpecialRuleEntry_Core("Anti-Cover"), new SpecialRuleEntry_Core("Assault"), new SpecialRuleEntry_Core("Fracture"),
+            new SpecialRuleEntry_Core("Ignores Cover"), new SpecialRuleEntry_Core("Assault"), new SpecialRuleEntry_Core("Fracture"),
         }), "an Assault weapon is ONE entry carrying the rule (#424) - never split into a ranged and a melee copy");
 
         WeaponFileEntry overrun = tank.Weapons.Single(w => w.Name == "Overrun");

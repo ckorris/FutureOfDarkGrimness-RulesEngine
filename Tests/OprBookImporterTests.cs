@@ -1041,6 +1041,7 @@ public class OprBookImporterTests
     // range-0 melee weapon carrying Thrust; attacks is read as-is (already multiplied - attacksMultiplier,
     // originalCount and label are not applied); per-unit costs[] wins over the flat cost and its exactCost /
     // questCost are ignored; spells' effectSkirmish / costFormula / generation are ignored; none of it warns.
+    // #477: the cannons' rule carries its OPR 3.6.1 name, Ignores Cover (3.6.0 "Anti-Cover", same rule id).
     private const string HighElfExcerpt36 = """
     {
       "uid": "7i7blhft75q9zfdc", "name": "High Elf Fleets", "versionString": "3.6.0", "gameEngine": 1,
@@ -1051,12 +1052,12 @@ public class OprBookImporterTests
           "rules": [ {"id":"KdgwlPb8LuD2","name":"Fast","label":"Fast"}, {"id":"a0YtInGiUDd6","name":"Tough","rating":12,"label":"Tough(12)"} ],
           "weapons": [
             { "id": "_o11SyDX", "name": "Shard Cannon", "type": "ArmyBookWeapon", "count": 2, "range": 24, "attacks": 6,
-              "weaponId": "RuWZrJpV", "attacksMultiplier": 2, "originalCount": 2, "label": "2x Shard Cannon (24\", A6, Anti-Cover, Fracture)",
-              "specialRules": [ {"type":"ArmyBookRule","id":"efmjJPTe0Yzd","name":"Anti-Cover","label":"Anti-Cover"},
+              "weaponId": "RuWZrJpV", "attacksMultiplier": 2, "originalCount": 2, "label": "2x Shard Cannon (24\", A6, Ignores Cover, Fracture)",
+              "specialRules": [ {"type":"ArmyBookRule","id":"efmjJPTe0Yzd","name":"Ignores Cover","label":"Ignores Cover"},
                                 {"type":"ArmyBookRule","id":"JSnFcm3SCiMD","name":"Fracture","label":"Fracture"} ] },
             { "id": "i6kCRfk3", "name": "Hull Shard Cannon", "type": "ArmyBookWeapon", "count": 1, "range": 12, "attacks": 3,
-              "weaponId": "Oglu9AuE", "attacksMultiplier": 1, "originalCount": 1, "label": "Hull Shard Cannon (12\", A3, Anti-Cover, Assault, Fracture)",
-              "specialRules": [ {"type":"ArmyBookRule","id":"efmjJPTe0Yzd","name":"Anti-Cover","label":"Anti-Cover"},
+              "weaponId": "Oglu9AuE", "attacksMultiplier": 1, "originalCount": 1, "label": "Hull Shard Cannon (12\", A3, Ignores Cover, Assault, Fracture)",
+              "specialRules": [ {"type":"ArmyBookRule","id":"efmjJPTe0Yzd","name":"Ignores Cover","label":"Ignores Cover"},
                                 {"type":"ArmyBookRule","id":"FF5ddXgx75lI","name":"Assault","label":"Assault"},
                                 {"type":"ArmyBookRule","id":"JSnFcm3SCiMD","name":"Fracture","label":"Fracture"} ] },
             { "id": "mmIw7lbH", "name": "Overrun", "type": "ArmyBookWeapon", "count": 1, "range": 0, "attacks": 4,

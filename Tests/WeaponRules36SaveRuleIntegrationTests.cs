@@ -12,7 +12,7 @@ namespace FDG.Tests
     // RerollThresholdRuleIntegrationTests setup): the "re-roll unmodified Defense results of 6" rules (Smash,
     // Decimate), the "re-roll successful unmodified Defense results of 4-6" rules (Fragment, Obliterate, Reap - 5-6
     // until OPR 3.6.1, #477) and
-    // the "ignores Regeneration" facet (Anti-Regen, Puncture, Obliterate, Disintegrate). Each rule gets a case where
+    // the "ignores Regeneration" facet (Ignores Regeneration, Puncture, Obliterate, Disintegrate). Each rule gets a case where
     // its gate is met and a control where it is not.
     //
     // The fixture hands the stage one failed save (a natural 1) and two successful ones (a natural 5 and a natural
@@ -225,13 +225,13 @@ namespace FDG.Tests
             Assert.That(Wounds, Is.EqualTo(1f).Within(0.0001f));
         }
 
-        // --- Ignores Regeneration: Anti-Regen, Puncture, Obliterate, Disintegrate -------------------------------
+        // --- Ignores Regeneration: the rule itself, Puncture, Obliterate, Disintegrate ----------------------------
 
         // A Regeneration defender ignores each wound on a 5+: of the 1 wound, 2/6 is shrugged off. A weapon that
         // ignores Regeneration lands the whole wound.
         private static IEnumerable<TestCaseData> RegenerationIgnorers()
         {
-            yield return new TestCaseData("Anti-Regen");
+            yield return new TestCaseData("Ignores Regeneration");
             yield return new TestCaseData("Puncture");
             yield return new TestCaseData("Obliterate");
             yield return new TestCaseData("Disintegrate");
@@ -239,7 +239,7 @@ namespace FDG.Tests
 
         private static SpecialRuleDefinition ByName(string name) => name switch
         {
-            "Anti-Regen" => WeaponRules36Definitions.AntiRegen,
+            "Ignores Regeneration" => WeaponRules36Definitions.IgnoresRegeneration,
             "Puncture" => WeaponRules36Definitions.Puncture,
             "Obliterate" => WeaponRules36Definitions.Obliterate,
             _ => WeaponRules36Definitions.Disintegrate,

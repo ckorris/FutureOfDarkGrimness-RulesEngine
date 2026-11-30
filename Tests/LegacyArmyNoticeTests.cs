@@ -66,7 +66,7 @@ namespace FDG.Tests
         {
             string? line = LegacyArmyNotice.Line(ForgeArmy("Old Guard", "OPR v3.6.0"), "OPR v3.6.1");
 
-            Assert.That(line, Is.EqualTo("Army 'Old Guard' was built on OPR v3.6.0; re-forge it to update to OPR v3.6.1"));
+            Assert.That(line, Is.EqualTo("Army 'Old Guard' was built on OPR v3.6.0; it keeps the army rules and points of that version"));
             Assert.That(line!.All(c => c < 128), Is.True, "game text is ASCII-only");
             Assert.That(LegacyArmyNotice.IsLegacy("OPR v3.6.0", "OPR v3.6.1"), Is.False, "a patch behind is not legacy");
         }

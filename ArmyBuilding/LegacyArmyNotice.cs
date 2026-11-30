@@ -59,7 +59,7 @@ namespace FDG.ArmyBuilding
                 return $"Army '{armyName}' was built for {rulesVersion}; it plays with "
                     + $"{OprRulesVersion.MajorMinorOf(currentStamp)} rules";
             if (IsOlderPatch(rulesVersion, currentStamp))
-                return $"Army '{armyName}' was built on {rulesVersion!.Trim()}; re-forge it to update to {currentStamp.Trim()}";
+                return $"Army '{armyName}' was built on {rulesVersion!.Trim()}; it keeps the army rules and points of that version";
             return null;
         }
 

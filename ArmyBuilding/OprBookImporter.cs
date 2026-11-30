@@ -327,6 +327,9 @@ namespace FDG.ArmyBuilding
                     foreach (OprSection section in pkg.Sections ?? new())
                         roster.Sections.Add(MapSection(section, roster.Id));
 
+            // #461: the few places the published data cannot work as written (see OprDataCorrections).
+            OprDataCorrections.Apply(roster, warn);
+
             return roster;
         }
 

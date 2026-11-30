@@ -29,10 +29,13 @@ namespace FDG.ArmyBuilding
             // `list.Units` once #107 combined pairs merge, so each list row is compiled individually here
             // (also what the author sees per row). Rows that fail to compile are flagged as unknown-roster.
             var perUnit = new List<UnitFileEntry?>(list.Units.Count);
+            var unappliedPerUnit = new List<List<UnappliedReplace>>(list.Units.Count);
             foreach (BuilderUnit bu in list.Units)
             {
                 RosterUnit? roster = book.Units.FirstOrDefault(u => u.Id == bu.RosterUnitId);
-                perUnit.Add(roster is null ? null : ListCompiler.CompileUnitDetailed(book, bu).Unit);
+                var unapplied = new List<UnappliedReplace>();
+                perUnit.Add(roster is null ? null : ListCompiler.CompileUnitDetailed(book, bu, unapplied).Unit);
+                unappliedPerUnit.Add(unapplied);
             }
 
             // Catalog checks that ForceOrgValidator can't do — they need the roster.
@@ -90,6 +93,23 @@ namespace FDG.ArmyBuilding
                             ListIssueSeverity.Error, i));
                 }
 
+                // #461 dead picks: a chosen Replace whose target is absent compiles to nothing and charges
+                // nothing, so the unit lacks the weapon and the total reads short with no line to say why.
+                // An Error when no loadout of the unit could ever hold the target (the pick was never legal
+                // here); a Warning when another pick in the same unit took it, or it landed only in part -
+                // that list plays fine, just not as written.
+                foreach (UnappliedReplace dead in unappliedPerUnit[i])
+                {
+                    UpgradeSection? section = roster.Sections.FirstOrDefault(s => s.Id == dead.SectionId);
+                    bool never = section != null && !LandedInPart(bu, section, dead)
+                        && DeadUpgradePicks.Reach(book, roster, section) == ReplaceReach.Never;
+                    issues.Add(never
+                        ? new ListIssue($"{dead.Message}. No loadout of this unit has it - remove the pick.",
+                            ListIssueSeverity.Error, i)
+                        : new ListIssue($"{dead.Message}. It costs 0 pts and changes nothing.",
+                            ListIssueSeverity.Warning, i));
+                }
+
                 // #219 unpriced upgrades: OPR omits the price on options it costs inside its own points
                 // algorithm, so we import them as 0 and flag them CostUnpriced (the real number is on no
                 // OPR endpoint). They play fine, but the compiled total counts them as free and reads short
@@ -129,6 +149,16 @@ namespace FDG.ArmyBuilding
                     issues.Add(new ListIssue(warning, ListIssueSeverity.Warning));
 
             return issues;
+        }
+
+        // #461: a stepper that landed some of its applications is short, not dead.
+        private static bool LandedInPart(BuilderUnit bu, UpgradeSection section, UnappliedReplace dead)
+        {
+            if (section.Affects != UpgradeAffects.Any) return false;
+            int asked = bu.Choices.Where(c => c.SectionId == section.Id && c.OptionId == dead.OptionId)
+                .Sum(c => Math.Max(0, c.Count));
+            if (section.MaxApplications > 0) asked = Math.Min(asked, section.MaxApplications);
+            return dead.Shortfall < asked;
         }
 
         // #107 combined squads: flag link shapes the compiler deliberately refuses to merge (dangling id,

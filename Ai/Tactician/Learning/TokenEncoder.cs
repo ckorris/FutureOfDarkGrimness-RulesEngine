@@ -1,5 +1,6 @@
 using FDG.Ai.Tactician.Search;
 using FDG.Data;
+using FDG.Rules.Definitions;
 using FDG.Rules.Dispatch;
 using FDG.Rules.Foundation;
 using FDG.Simulation;
@@ -15,9 +16,15 @@ namespace FDG.Ai.Tactician.Learning
     /// can be trained on what the search preferred.
     /// <para>
     /// <b>Stats, never identity.</b> No army id, unit name or roster index is a feature: a net that
-    /// reads these rows must be able to read an army it never trained on. The one concession is the
-    /// rule buckets - a stable hash of each rule NAME (arguments stripped) into a small multi-hot -
-    /// which is still not identity: two armies that share a rule share its bucket.
+    /// reads these rows must be able to read an army it never trained on.
+    /// </para>
+    /// <para>
+    /// <b>Special rules are encoded by what they DO</b> (Chris, 2026-12-12: the first cut's 36 name
+    /// buckets shared each slot between 3-18 unrelated rules). A rule is data - hooks, conditions and
+    /// <see cref="Effect"/>s from a fixed vocabulary - so each unit carries a multi-hot over effect
+    /// TYPES for its own rules (held ones included: aura and spell grants) and a second one for its
+    /// weapons' rules, which a rule the net never saw still lights up correctly. The name buckets stay,
+    /// wider, to tell apart rules of the same effect type. Not captured: magnitudes and conditions.
     /// </para>
     /// <para>
     /// Board coordinates are table fractions in the table's own frame (x / 72, z / 48). The encoder
@@ -31,10 +38,14 @@ namespace FDG.Ai.Tactician.Learning
     {
         public const int SchemaVersion = 4;
 
-        public const int UnitRuleBuckets = 24;
-        public const int WeaponRuleBuckets = 12;
+        public const int UnitRuleBuckets = 64;
+        public const int WeaponRuleBuckets = 32;
         public const int UnitBaseWidth = 40;
-        public const int UnitWidth = UnitBaseWidth + UnitRuleBuckets + WeaponRuleBuckets; // 76
+        public const int UnitEffectOffset = UnitBaseWidth;                                   // 40
+        public const int WeaponEffectOffset = UnitEffectOffset + RuleEffectVocabulary.Slots; // 136
+        public const int UnitRuleBucketOffset = WeaponEffectOffset + RuleEffectVocabulary.Slots; // 232
+        public const int WeaponRuleBucketOffset = UnitRuleBucketOffset + UnitRuleBuckets;    // 296
+        public const int UnitWidth = WeaponRuleBucketOffset + WeaponRuleBuckets;             // 328
         public const int ObjectiveWidth = 8;
         public const int TerrainWidth = 10;
 
@@ -68,7 +79,12 @@ namespace FDG.Ai.Tactician.Learning
         /// fixed state). Units off the table (reserve, embarked) are included with their flags set
         /// and a centred position.
         /// </summary>
-        public static UnitTokens EncodeUnits(ITableState tableState, RuleEvaluator evaluator, PlayerID actingPlayer)
+        /// <param name="grantedRules">Resolves the names on a unit's RuleGrant tokens (aura and spell
+        /// grants) to definitions so their effects are encoded too; null = their names are still
+        /// bucketed but their effects are not. Separate from <paramref name="evaluator"/> on purpose:
+        /// the exporter's evaluator is bare, and giving IT a resolver would move the v3 rows.</param>
+        public static UnitTokens EncodeUnits(ITableState tableState, RuleEvaluator evaluator, PlayerID actingPlayer,
+            IRuleResolver? grantedRules = null)
         {
             IReadOnlyList<ITerrain> terrain = TacticalAnalysis.TerrainOf(tableState);
             List<IObjective> objectives = tableState.Objectives.Objects.ToList();
@@ -219,13 +235,33 @@ namespace FDG.Ai.Tactician.Learning
                 row[39] = Math.Clamp(alive / 20f, 0f, 1f);
 
                 foreach (ResolvedRule rule in unit.RuleDefinitions)
-                    row[UnitBaseWidth + Bucket(rule.RequestedName, UnitRuleBuckets)] = 1f;
+                {
+                    row[UnitRuleBucketOffset + Bucket(rule.RequestedName, UnitRuleBuckets)] = 1f;
+                    RuleEffectVocabulary.Mark(rule.Definition, row, UnitEffectOffset);
+                }
+                // Rules the unit HOLDS right now (aura and spell grants) ride RuleGrant tokens, not
+                // RuleDefinitions - the same read RuleEvaluator.CollectGrantedRules does.
+                if (unit.Tokens.HasToken(TokenType.RuleGrant))
+                {
+                    foreach (Rules.Tokens.Token token in unit.Tokens.GetAllTokens(TokenType.RuleGrant))
+                    {
+                        if (token.Payload is not Rules.Tokens.TokenPayload.RuleGrant grant) continue;
+                        row[UnitRuleBucketOffset + Bucket(grant.RuleName, UnitRuleBuckets)] = 1f;
+                        if (grantedRules != null && grantedRules.TryResolve(grant.RuleName, out ResolvedRule held))
+                            RuleEffectVocabulary.Mark(held.Definition, row, UnitEffectOffset);
+                    }
+                }
                 foreach (IModel model in unit.Models)
                 {
                     if (!model.GetIsAlive()) continue;
                     foreach (Weapon weapon in model.Weapons)
+                    {
                         foreach (ResolvedRule rule in weapon.RuleDefinitions)
-                            row[UnitBaseWidth + UnitRuleBuckets + Bucket(rule.RequestedName, WeaponRuleBuckets)] = 1f;
+                        {
+                            row[WeaponRuleBucketOffset + Bucket(rule.RequestedName, WeaponRuleBuckets)] = 1f;
+                            RuleEffectVocabulary.Mark(rule.Definition, row, WeaponEffectOffset);
+                        }
+                    }
                 }
 
                 rows.Add(row);
@@ -347,10 +383,10 @@ namespace FDG.Ai.Tactician.Learning
             {
                 switch (macro.ActionType)
                 {
-                    case Rules.Definitions.EActionType.Hold: return 0;
-                    case Rules.Definitions.EActionType.Advance: return 1;
-                    case Rules.Definitions.EActionType.Rush: return 2;
-                    case Rules.Definitions.EActionType.Charge: return 3;
+                    case EActionType.Hold: return 0;
+                    case EActionType.Advance: return 1;
+                    case EActionType.Rush: return 2;
+                    case EActionType.Charge: return 3;
                 }
             }
             if (action == ChooseActionStage.CAST_CHOICE_NAME) return 4;

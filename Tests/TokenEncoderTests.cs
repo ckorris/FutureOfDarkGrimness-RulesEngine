@@ -34,7 +34,12 @@ namespace FDG.Tests
         public void Layout_IsSchemaV4()
         {
             Assert.That(TokenEncoder.SchemaVersion, Is.EqualTo(4));
-            Assert.That(TokenEncoder.UnitWidth, Is.EqualTo(76));
+            Assert.That(TokenEncoder.UnitWidth, Is.EqualTo(328));
+            Assert.That(RuleEffectVocabulary.Slots, Is.EqualTo(96));
+            Assert.That(TokenEncoder.UnitEffectOffset, Is.EqualTo(40));
+            Assert.That(TokenEncoder.WeaponEffectOffset, Is.EqualTo(136));
+            Assert.That(TokenEncoder.UnitRuleBucketOffset, Is.EqualTo(232));
+            Assert.That(TokenEncoder.WeaponRuleBucketOffset, Is.EqualTo(296));
             Assert.That(TokenEncoder.ObjectiveWidth, Is.EqualTo(8));
             Assert.That(TokenEncoder.TerrainWidth, Is.EqualTo(10));
             Assert.That(TokenEncoder.CandidateWidth, Is.EqualTo(34));
@@ -114,10 +119,57 @@ namespace FDG.Tests
         [Test]
         public void RuleBucket_IsStable_AndIgnoresTheArgument()
         {
-            Assert.That(TokenEncoder.Bucket("Tough(3)", 24), Is.EqualTo(TokenEncoder.Bucket("tough(6)", 24)));
-            Assert.That(TokenEncoder.Bucket("Tough", 24), Is.EqualTo(4));
-            Assert.That(TokenEncoder.Bucket("Caster(2)", 24), Is.EqualTo(9));
-            Assert.That(TokenEncoder.Bucket("AP(1)", 12), Is.EqualTo(4));
+            Assert.That(TokenEncoder.Bucket("Tough(3)", 64), Is.EqualTo(TokenEncoder.Bucket("tough(6)", 64)));
+            Assert.That(TokenEncoder.Bucket("Tough", 64), Is.EqualTo(12));
+            Assert.That(TokenEncoder.Bucket("Caster(2)", 64), Is.EqualTo(57));
+            Assert.That(TokenEncoder.Bucket("AP(1)", 32), Is.EqualTo(20));
+        }
+
+        // The slot order is frozen (trained weights are tied to it): every Effect type the engine has
+        // must be listed, exactly once. A new effect type fails here until it is APPENDED to Names.
+        [Test]
+        public void EffectVocabulary_ListsEveryEngineEffectType_ExactlyOnce()
+        {
+            List<string> engine = typeof(Effect).GetNestedTypes()
+                .Where(t => !t.IsAbstract && typeof(Effect).IsAssignableFrom(t))
+                .Select(t => t.Name)
+                .ToList();
+
+            Assert.That(engine, Is.Not.Empty);
+            Assert.That(engine.Except(RuleEffectVocabulary.Names), Is.Empty,
+                "append new Effect types to the END of RuleEffectVocabulary.Names - never insert, never reorder");
+            Assert.That(RuleEffectVocabulary.Names, Is.Unique);
+            Assert.That(RuleEffectVocabulary.Names.Count, Is.LessThan(RuleEffectVocabulary.Slots),
+                "the last slot stays reserved for unlisted types");
+            // Pins on the order itself: these positions are what a trained net reads.
+            Assert.That(RuleEffectVocabulary.Names[0], Is.EqualTo("StatModifier"));
+            Assert.That(RuleEffectVocabulary.Names[32], Is.EqualTo("IgnoreWoundOnRoll"));
+            Assert.That(RuleEffectVocabulary.Names[83], Is.EqualTo("MarkTarget"));
+        }
+
+        [Test]
+        public void Units_EncodeWhatTheirRulesDo_OwnWeaponAndHeld()
+        {
+            DataBinding<UnitData> ours = MakeUnit(_us, 5, atX: 18f, atZ: 12f);
+            DataBinding<UnitData> plain = MakeUnit(_them, 3, atX: 54f, atZ: 36f);
+            SpecialRuleDefinition regeneration = CoreRuleCatalog.Regeneration;
+            ours.GetValue().AttachRuleDefinition(new ResolvedRule(regeneration.Name, regeneration));
+            var expected = new float[RuleEffectVocabulary.Slots];
+            RuleEffectVocabulary.Mark(regeneration, expected, 0);
+            Assert.That(expected.Sum(), Is.GreaterThan(0f), "the fixture rule has at least one effect");
+
+            TokenEncoder.UnitTokens units = TokenEncoder.EncodeUnits(_tableState, _evaluator, _us);
+            float[] row = units.Rows[units.IndexOf(ours.GetValue().ID)];
+            float[] other = units.Rows[units.IndexOf(plain.GetValue().ID)];
+
+            Assert.That(row.Skip(TokenEncoder.UnitEffectOffset).Take(RuleEffectVocabulary.Slots), Is.EqualTo(expected),
+                "the unit's effect slots are exactly its rule's effects");
+            Assert.That(row[TokenEncoder.UnitRuleBucketOffset + TokenEncoder.Bucket(regeneration.Name, TokenEncoder.UnitRuleBuckets)],
+                Is.EqualTo(1f), "and the rule's name bucket is set");
+            Assert.That(other.Skip(TokenEncoder.UnitEffectOffset).Take(RuleEffectVocabulary.Slots).Sum(), Is.EqualTo(0f),
+                "a unit with no rules has no effect slots set");
+            Assert.That(row.Skip(TokenEncoder.WeaponEffectOffset).Take(RuleEffectVocabulary.Slots).Sum(), Is.EqualTo(0f),
+                "a plain rifle carries no weapon-rule effects");
         }
 
         [Test]

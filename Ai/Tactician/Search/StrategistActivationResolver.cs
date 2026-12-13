@@ -69,6 +69,7 @@ namespace FDG.Ai.Tactician.Search
             // survive into this one - the search below sets the only prescription that applies here.
             _planner.ClearPrescription();
             LastPrescription = null;
+            _planner.LastSearch = null;
 
             if (request.ValidOptions.Count > 0)
             {
@@ -122,6 +123,7 @@ namespace FDG.Ai.Tactician.Search
                         ? null
                         : SimulationService.Rebind(choice.Prescription.Macro, store));
                 LastPrescription = choice.Prescription;
+                _planner.LastSearch = result;
 
                 Count(fellBack: false,
                     $"{choice.Label} ({choice.Visits} visits, {result.Iterations} iterations, " +

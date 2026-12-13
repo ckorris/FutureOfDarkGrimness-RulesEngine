@@ -237,7 +237,10 @@ namespace FDG.Ai.Tactician.Search
 
             return new SearchResult(choice, merged, iterations.Sum(), workerCount, clock.ElapsedMilliseconds,
                 budgetMs, rootUnits, shape.Nodes, shape.ClosedEdges, shape.MaxDepth,
-                options.Iterations.HasValue, choice == null ? "no edge could be opened" : "ok");
+                options.Iterations.HasValue, choice == null ? "no edge could be opened" : "ok")
+            {
+                RootBranches = MergeRootUnits(trees),
+            };
         }
 
         private static async Task<int> RunWorkerAsync(SearchTree tree, UctOptions options,
@@ -299,7 +302,50 @@ namespace FDG.Ai.Tactician.Search
                 .ToList();
         }
 
-        /// <summary>Most visits wins; ties go to the higher mean value, then to prior order.</summary>
+        /// <summary>
+        /// The whole root as the search saw it (#191 Phase D, schema v4): every unit branch with its
+        /// prior, and under each branch that was enumerated every candidate edge - opened, closed or
+        /// never tried - with its prior and the visits and value summed across workers. Unlike
+        /// <see cref="MergeRoots"/> this keeps the edges nobody opened: a policy target is a
+        /// distribution over ALL candidates, and "weighed and not visited" is part of it. Same join
+        /// key and the same determinism argument as MergeRoots.
+        /// </summary>
+        private static IReadOnlyList<RootUnitStat> MergeRootUnits(IReadOnlyList<SearchTree> trees)
+        {
+            var units = new SortedDictionary<int, (UnitBranch Branch, SortedDictionary<int, RootCandidateStat> Edges)>();
+            foreach (SearchTree tree in trees)
+            {
+                int side = tree.Root.ActingSide;
+                if (tree.Root.Units == null) continue;
+                foreach (UnitBranch unit in tree.Root.Units)
+                {
+                    if (!units.TryGetValue(unit.Index, out var entry))
+                    {
+                        entry = (unit, new SortedDictionary<int, RootCandidateStat>());
+                        units[unit.Index] = entry;
+                    }
+                    if (unit.Edges == null) continue;
+                    foreach (SearchEdge edge in unit.Edges)
+                    {
+                        RootCandidateStat stat = entry.Edges.TryGetValue(edge.Index, out RootCandidateStat? existing)
+                            ? existing
+                            : new RootCandidateStat(unit.Index, edge.Index, edge.Label, edge.Prior,
+                                edge.Prescription, 0, 0f, false);
+                        entry.Edges[edge.Index] = stat with
+                        {
+                            Visits = stat.Visits + edge.Visits,
+                            ValueSum = stat.ValueSum + (edge.Child == null ? 0f : edge.Child.ValueSum[side]),
+                            Closed = stat.Closed || edge.Closed,
+                        };
+                    }
+                }
+            }
+            return units.Values
+                .Select(u => new RootUnitStat(u.Branch.Index, u.Branch.Unit, u.Branch.Name, u.Branch.Prior,
+                    u.Edges.Values.ToList()))
+                .ToList();
+        }
+
         /// <summary>
         /// Robust child, applied the way the tree is shaped (#191 step 10, from the
         /// hold-the-responder probe): first the UNIT with the most visits in total, then the most
@@ -443,6 +489,27 @@ namespace FDG.Ai.Tactician.Search
     }
 
     /// <summary>
+    /// One root candidate (a level-2 edge) merged across workers, whether or not any worker opened
+    /// it (#191 Phase D). <see cref="Closed"/>: some worker tried it and the prescription fell through.
+    /// </summary>
+    public sealed record RootCandidateStat(int UnitIndex, int EdgeIndex, string Label, float Prior,
+        SimulationService.Prescription Prescription, int Visits, float ValueSum, bool Closed)
+    {
+        /// <summary>Mean backed-up value for the root's acting side, 0 when never visited.</summary>
+        public float Value => Visits == 0 ? 0f : ValueSum / Visits;
+    }
+
+    /// <summary>
+    /// One root unit branch merged across workers (#191 Phase D): the unit, its level-1 prior, and
+    /// every candidate enumerated under it (empty when no worker's widening reached this unit).
+    /// </summary>
+    public sealed record RootUnitStat(int UnitIndex, DataReference Unit, string Name, float Prior,
+        IReadOnlyList<RootCandidateStat> Edges)
+    {
+        public int Visits => Edges.Sum(e => e.Visits);
+    }
+
+    /// <summary>
     /// What one search produced. <see cref="Choice"/> is the prescription B5 will play; the rest is
     /// what the ledger and the benches read.
     /// </summary>
@@ -450,6 +517,12 @@ namespace FDG.Ai.Tactician.Search
         int Iterations, int Workers, long ElapsedMs, int BudgetMs, int RootUnits, int Nodes,
         int ClosedEdges, int MaxDepth, bool Deterministic, string Note)
     {
+        /// <summary>
+        /// The full root picture for the Phase D exporter - every unit branch and every candidate,
+        /// visited or not. <see cref="Root"/> stays the opened-edges list the choice is made from.
+        /// </summary>
+        public IReadOnlyList<RootUnitStat> RootBranches { get; init; } = Array.Empty<RootUnitStat>();
+
         /// <summary>No tree could be built (the root probe faulted): the caller falls back to A (G3).</summary>
         public static SearchResult Unavailable(string note, bool deterministic) =>
             new(null, Array.Empty<RootEdgeStat>(), 0, 0, 0, 0, 0, 0, 0, 0, deterministic, note);

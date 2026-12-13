@@ -226,6 +226,14 @@ namespace FDG.Ai.Tactician
         /// </summary>
         public Search.IPositionEvaluator? SearchLeaf { get; internal set; }
 
+        /// <summary>
+        /// The search behind the activation now being chosen, or null when none ran or it fell back
+        /// to the A policy (#191 Phase D). Set by the Strategist's activation resolver and cleared at
+        /// the start of every activation; read by the lab exporter, which already holds this planner,
+        /// to record what the search weighed (schema v4). Nothing in play reads it.
+        /// </summary>
+        public Search.SearchResult? LastSearch { get; internal set; }
+
         // --- prescription seam (#191 B1 step 5b) ---------------------------------------------------
         // B0's finding 4: a decision injected at the registry/wire boundary BYPASSES the resolver,
         // so BeginActivation never runs and every later request in that activation is answered by a

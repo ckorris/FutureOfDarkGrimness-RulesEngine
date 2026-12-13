@@ -356,6 +356,24 @@ namespace FDG.Tests
             Assert.That(Distribution(second), Is.EqualTo(Distribution(first)),
                 "identical visit distribution across two runs of the same seed");
             Assert.That(first.Nodes, Is.GreaterThan(2), "the tree actually grew");
+
+            // #191 Phase D (schema v4): the full root record the exporter reads. It must account for
+            // exactly the visits the choice was made from, name every opened edge, and also keep the
+            // candidates no worker opened - a policy target is a distribution over all of them.
+            Assert.That(first.RootBranches, Is.Not.Empty, "the root's unit branches are reported");
+            Assert.That(first.RootBranches.Sum(u => u.Visits), Is.EqualTo(first.Root.Sum(e => e.Visits)),
+                "RootBranches carries the same visits as the opened-edge list");
+            foreach (RootEdgeStat opened in first.Root)
+            {
+                RootCandidateStat? match = first.RootBranches
+                    .SelectMany(u => u.Edges)
+                    .FirstOrDefault(e => e.UnitIndex == opened.UnitIndex && e.EdgeIndex == opened.EdgeIndex);
+                Assert.That(match, Is.Not.Null, $"opened edge {opened.Label} is in RootBranches");
+                Assert.That(match!.Visits, Is.EqualTo(opened.Visits));
+            }
+            Assert.That(first.RootBranches.SelectMany(u => u.Edges).Count(), Is.GreaterThan(first.Root.Count),
+                "candidates that were enumerated but never opened are kept");
+            Assert.That(first.RootBranches.Select(u => u.UnitIndex), Is.Ordered, "branches come out in prior order");
         }
 
         /// <summary>

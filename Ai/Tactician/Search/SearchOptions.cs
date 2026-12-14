@@ -58,6 +58,12 @@ namespace FDG.Ai.Tactician.Search
         /// </summary>
         public CancellationToken Cancellation { get; init; }
 
+        /// <summary>
+        /// Self-play exploration noise on the ROOT's priors (#191 Phase D); null everywhere else.
+        /// Set per search by <see cref="UctSearch"/> from <see cref="UctOptions.RootNoise"/>.
+        /// </summary>
+        public RootExploration? RootNoise { get; init; }
+
         /// <summary>Children a node (or a unit branch) may have after <paramref name="visits"/> visits; never below 1.</summary>
         public int AllowedChildren(int visits) =>
             Math.Max(1, (int)MathF.Ceiling(WideningC * MathF.Pow(Math.Max(visits, 0), WideningAlpha)));

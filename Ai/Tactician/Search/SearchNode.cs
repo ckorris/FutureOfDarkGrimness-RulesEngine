@@ -98,6 +98,12 @@ namespace FDG.Ai.Tactician.Search
         public string Name { get; }
         public float Prior { get; }
 
+        /// <summary>
+        /// What widening ORDER reads: <see cref="Prior"/>, unless root exploration noise replaced it
+        /// (<see cref="RootExploration"/>, self-play only).
+        /// </summary>
+        public float SearchPrior { get; internal set; }
+
         /// <summary>Level-2 edges in prior order; null until enumerated.</summary>
         public List<SearchEdge>? Edges { get; internal set; }
 
@@ -107,6 +113,7 @@ namespace FDG.Ai.Tactician.Search
             Unit = unit;
             Name = name;
             Prior = prior;
+            SearchPrior = prior;
         }
 
         /// <summary>Edges tried so far: opened (have a child) or closed (fell through / faulted).</summary>
@@ -129,6 +136,9 @@ namespace FDG.Ai.Tactician.Search
         public int Index { get; }
         public SimulationService.Prescription Prescription { get; }
         public float Prior { get; }
+
+        /// <summary>What PUCT and widening order read: <see cref="Prior"/>, unless root exploration noise replaced it.</summary>
+        public float SearchPrior { get; internal set; }
         public string Label { get; }
 
         public SearchNode? Child { get; internal set; }
@@ -142,6 +152,7 @@ namespace FDG.Ai.Tactician.Search
             Index = index;
             Prescription = prescription;
             Prior = prior;
+            SearchPrior = prior;
             Label = label;
         }
 

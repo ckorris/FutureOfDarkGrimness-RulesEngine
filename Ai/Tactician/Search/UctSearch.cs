@@ -94,7 +94,7 @@ namespace FDG.Ai.Tactician.Search
             float bestScore = float.NegativeInfinity;
             foreach (SearchEdge edge in node.OpenEdges())
             {
-                float score = edge.QFor(side) + explorationC * edge.Prior * parent / (1 + edge.Visits);
+                float score = edge.QFor(side) + explorationC * edge.SearchPrior * parent / (1 + edge.Visits);
                 if (score > bestScore)
                 {
                     bestScore = score;
@@ -178,7 +178,10 @@ namespace FDG.Ai.Tactician.Search
             using var deadline = new CancellationTokenSource();
             return await RunAsync(workerSeed =>
             {
-                SearchOptions treeOptions = options.Tree with { WorkerSeed = workerSeed, Cancellation = deadline.Token };
+                SearchOptions treeOptions = options.Tree with
+                {
+                    WorkerSeed = workerSeed, Cancellation = deadline.Token, RootNoise = options.RootNoise,
+                };
                 return Task.FromResult(SearchTree.FromRoot(boundary, treeOptions,
                     new TacticianActionSpace(treeOptions), evaluator));
             }, options, deadline);
@@ -233,6 +236,12 @@ namespace FDG.Ai.Tactician.Search
 
             IReadOnlyList<RootEdgeStat> merged = MergeRoots(trees);
             RootEdgeStat? choice = ChooseRoot(merged);
+            bool explored = false;
+            if (options.RootNoise is { Temperature: > 0f } sampling && SampleRoot(merged, sampling) is { } sampled)
+            {
+                choice = sampled;
+                explored = true;
+            }
             TreeShape shape = Measure(trees);
 
             return new SearchResult(choice, merged, iterations.Sum(), workerCount, clock.ElapsedMilliseconds,
@@ -240,6 +249,7 @@ namespace FDG.Ai.Tactician.Search
                 options.Iterations.HasValue, choice == null ? "no edge could be opened" : "ok")
             {
                 RootBranches = MergeRootUnits(trees),
+                Explored = explored,
             };
         }
 
@@ -392,6 +402,20 @@ namespace FDG.Ai.Tactician.Search
             return best;
         }
 
+        /// <summary>
+        /// Self-play's exploring choice (#191 Phase D): the unit, then its edge, drawn in proportion
+        /// to visits^(1/temperature) - the same two-level shape as <see cref="ChooseRoot"/>.
+        /// </summary>
+        private static RootEdgeStat? SampleRoot(IReadOnlyList<RootEdgeStat> stats, RootExploration sampling)
+        {
+            List<int> units = stats.Select(s => s.UnitIndex).Distinct().OrderBy(u => u).ToList();
+            int pickedUnit = sampling.Sample(units.Select(u => stats.Where(s => s.UnitIndex == u).Sum(s => s.Visits)).ToList(), key: -1);
+            if (pickedUnit < 0) return null;
+            List<RootEdgeStat> edges = stats.Where(s => s.UnitIndex == units[pickedUnit]).ToList();
+            int pickedEdge = sampling.Sample(edges.Select(e => e.Visits).ToList(), key: units[pickedUnit]);
+            return pickedEdge < 0 ? null : edges[pickedEdge];
+        }
+
         private readonly record struct TreeShape(int Nodes, int ClosedEdges, int MaxDepth);
 
         private static TreeShape Measure(IReadOnlyList<SearchTree> trees)
@@ -465,6 +489,16 @@ namespace FDG.Ai.Tactician.Search
         /// <summary>The hard cap Chris sets for GUI play.</summary>
         public int MaxBudgetMs { get; init; } = 2000;
 
+        /// <summary>
+        /// Self-play exploration for a whole game (#191 Phase D); null = none, which is every lobby
+        /// game and every bench. <see cref="StrategistActivationResolver"/> derives each search's
+        /// <see cref="RootNoise"/> from it.
+        /// </summary>
+        public ExplorationPlan? Exploration { get; init; }
+
+        /// <summary>This search's exploration; null = the search exactly as it always was.</summary>
+        public RootExploration? RootNoise { get; init; }
+
         public int BudgetMsFor(int rootUnits) =>
             Math.Clamp(BaseBudgetMs + BudgetMsPerRootUnit * Math.Max(0, rootUnits), BaseBudgetMs, MaxBudgetMs);
 
@@ -522,6 +556,9 @@ namespace FDG.Ai.Tactician.Search
         /// visited or not. <see cref="Root"/> stays the opened-edges list the choice is made from.
         /// </summary>
         public IReadOnlyList<RootUnitStat> RootBranches { get; init; } = Array.Empty<RootUnitStat>();
+
+        /// <summary>True when <see cref="Choice"/> was sampled from the visits (self-play exploration), not the most-visited edge.</summary>
+        public bool Explored { get; init; }
 
         /// <summary>No tree could be built (the root probe faulted): the caller falls back to A (G3).</summary>
         public static SearchResult Unavailable(string note, bool deterministic) =>

@@ -102,7 +102,10 @@ namespace FDG.Ai.Tactician.Search
                 // copy (#396), not a save: the live game's store is read, never touched.
                 StoreSnapshot snapshot = SimulationService.Capture(store);
                 var clock = System.Diagnostics.Stopwatch.StartNew();
-                SearchResult result = await UctSearch.RunAsync(snapshot, _options, _evaluator);
+                UctOptions options = _options.Exploration is { } plan
+                    ? _options with { RootNoise = plan.ForSearch(_tableState.Progress.RoundCount ?? 1, Searches) }
+                    : _options;
+                SearchResult result = await UctSearch.RunAsync(snapshot, options, _evaluator);
                 clock.Stop();
                 SearchMs += clock.ElapsedMilliseconds;
 

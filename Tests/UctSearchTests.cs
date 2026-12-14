@@ -336,6 +336,86 @@ namespace FDG.Tests
 
         [Test]
         [CancelAfter(300_000)]
+        public async Task RootExploration_Off_IsTheDefault_On_ReordersTheRootDeterministically_AndKeepsTheHandPriors()
+        {
+            // #191 Phase D (plan sec 11.3): self-play noise. Off = today's search exactly (every other
+            // test here runs without it); on = the same clean priors recorded, a different search.
+            string snapshot = TacticianActionSpaceTests.Fixture.Snapshot(4, objectives: 3);
+            var plain = new UctOptions
+            {
+                RootSeed = 99, Workers = 2, Iterations = 6,
+                Tree = new SearchOptions { InSimProfile = EAiProfile.Tactician, TimeoutSeconds = 120 },
+            };
+            Assert.That(plain.RootNoise, Is.Null, "no exploration unless a self-play run asks for it");
+            Assert.That(plain.Exploration, Is.Null);
+
+            SearchResult clean = await UctSearch.RunAsync(snapshot, plain, new HandWeightedEvaluator());
+            Assert.That(clean.Explored, Is.False);
+
+            var sawDifferentSearch = false;
+            var playedLabels = new HashSet<string>();
+            for (int seed = 1; seed <= 6; seed++)
+            {
+                UctOptions noisy = plain with { RootNoise = new RootExploration(0.5f, 0.3f, 1f, seed) };
+                SearchResult first = await UctSearch.RunAsync(snapshot, noisy, new HandWeightedEvaluator());
+                SearchResult second = await UctSearch.RunAsync(snapshot, noisy, new HandWeightedEvaluator());
+
+                Assert.That(Distribution(second), Is.EqualTo(Distribution(first)), $"seed {seed}: the noise is reproducible");
+                Assert.That(second.Choice!.Label, Is.EqualTo(first.Choice!.Label), $"seed {seed}: so is the sampled choice");
+                Assert.That(first.Explored, Is.True, "a sampled choice is flagged for the exporter");
+                Assert.That(first.Root.Any(e => e.UnitIndex == first.Choice.UnitIndex
+                    && e.EdgeIndex == first.Choice.EdgeIndex && e.Visits > 0), Is.True,
+                    "the sampled choice is an edge the search actually visited");
+
+                // The recorded priors are the HAND priors, untouched: the policy net reads them as an input.
+                Assert.That(first.RootBranches.Select(u => (u.UnitIndex, u.Prior)),
+                    Is.EqualTo(clean.RootBranches.Select(u => (u.UnitIndex, u.Prior))), "unit priors as recorded");
+                foreach (RootUnitStat unit in first.RootBranches.Where(u => u.Edges.Count > 0))
+                {
+                    RootUnitStat? same = clean.RootBranches.FirstOrDefault(u => u.UnitIndex == unit.UnitIndex && u.Edges.Count > 0);
+                    if (same == null) continue; // the clean search never widened to this unit
+                    Assert.That(unit.Edges.Select(e => (e.EdgeIndex, e.Prior)),
+                        Is.EqualTo(same.Edges.Select(e => (e.EdgeIndex, e.Prior))), "edge priors as recorded");
+                }
+
+                if (Distribution(first) != Distribution(clean)) sawDifferentSearch = true;
+                playedLabels.Add(first.Choice.Label);
+            }
+            Assert.That(sawDifferentSearch, Is.True, "strong noise over six seeds never changed what was searched");
+            Assert.That(playedLabels.Count, Is.GreaterThan(1), "sampling over six seeds always played the same edge");
+        }
+
+        [Test]
+        public void RootExploration_MixAndSample_AreDistributionsAndDeterministic()
+        {
+            var noise = new RootExploration(0.25f, 0.5f, 1f, 7);
+            float[] priors = { 0.6f, 0.3f, 0.1f };
+            float[] mixed = noise.Mix(priors, key: 2);
+            Assert.That(mixed.Sum(), Is.EqualTo(1f).Within(1e-4f));
+            Assert.That(mixed, Is.EqualTo(noise.Mix(priors, key: 2)), "same seed and key, same draw");
+            Assert.That(mixed, Is.Not.EqualTo(noise.Mix(priors, key: 3)), "another key is another draw");
+            for (int i = 0; i < 3; i++)
+                Assert.That(mixed[i], Is.GreaterThanOrEqualTo(0.75f * priors[i] - 1e-6f), "at most eps of a prior is replaced");
+            Assert.That((noise with { Epsilon = 0f }).Mix(priors, 2), Is.EqualTo(priors));
+
+            // Sampling never picks a zero-visit entry, and at a very low temperature it is the maximum.
+            var counts = new int[3];
+            for (int seed = 0; seed < 300; seed++)
+                counts[(noise with { Seed = seed }).Sample(new[] { 30, 0, 10 }, key: 0)]++;
+            Assert.That(counts[1], Is.EqualTo(0));
+            Assert.That(counts[0], Is.InRange(190, 260), "about three in four");
+            Assert.That(Enumerable.Range(0, 50).All(seed =>
+                (noise with { Seed = seed, Temperature = 0.01f }).Sample(new[] { 30, 0, 10 }, 0) == 0), Is.True);
+            Assert.That(noise.Sample(new[] { 0, 0 }, 0), Is.EqualTo(-1));
+
+            // The game-level plan samples only in its opening rounds.
+            var plan = new ExplorationPlan(SampleRounds: 1, Temperature: 0.5f, Seed: 5);
+            Assert.That(plan.ForSearch(round: 1, searchIndex: 0).Temperature, Is.EqualTo(0.5f));
+            Assert.That(plan.ForSearch(round: 2, searchIndex: 0).Temperature, Is.EqualTo(0f));
+            Assert.That(plan.ForSearch(1, 0).Seed, Is.Not.EqualTo(plan.ForSearch(1, 1).Seed), "each search draws its own noise");
+        }
+
+        [Test]
         public async Task Search_OnARealBoundary_IsReproducible_AndPlaysAnHonoredEdge()
         {
             string snapshot = TacticianActionSpaceTests.Fixture.Snapshot(4, objectives: 3);

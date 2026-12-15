@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using FDG.Ai;
 using FDG.Ai.Tactician.Search;
+using FDG.Data;
 using FDG.Players;
 using FDG.Simulation;
 using NUnit.Framework;
@@ -383,6 +384,61 @@ namespace FDG.Tests
             }
             Assert.That(sawDifferentSearch, Is.True, "strong noise over six seeds never changed what was searched");
             Assert.That(playedLabels.Count, Is.GreaterThan(1), "sampling over six seeds always played the same edge");
+        }
+
+        [Test]
+        [CancelAfter(300_000)]
+        public async Task NetGuidance_AtZeroIsTodaysSearch_AndAboveZeroReordersItDeterministically_KeepingTheHandPriors()
+        {
+            // #191 Phase D step D6 (plan sec 11.5): blend 0 = the Strategist exactly; above 0 the net
+            // moves the search prior and the leaf, never the recorded hand prior.
+            string snapshot = TacticianActionSpaceTests.Fixture.Snapshot(4, objectives: 3);
+            FDG.Ai.Tactician.Learning.TokenNet net = FDG.Ai.Tactician.Learning.TokenNet.FromFile(Path.GetFullPath(Path.Combine(
+                TestContext.CurrentContext.TestDirectory, "..", "..", "..", "Tests", "Fixtures", "token-net-parity.json")));
+            var plain = new UctOptions
+            {
+                RootSeed = 99, Workers = 2, Iterations = 6,
+                Tree = new SearchOptions { InSimProfile = EAiProfile.Tactician, TimeoutSeconds = 120 },
+            };
+            Assert.That(plain.Net, Is.Null, "no net unless a lab run asks for one");
+            Assert.That(() => NetGuidance.Create(net, 1.5f, 0f), Throws.InstanceOf<ArgumentOutOfRangeException>());
+
+            SearchResult clean = await UctSearch.RunAsync(snapshot, plain, new HandWeightedEvaluator());
+            SearchResult zero = await UctSearch.RunAsync(snapshot, plain with { Net = NetGuidance.Create(net, 0f, 0f) },
+                new HandWeightedEvaluator());
+            Assert.That(Distribution(zero), Is.EqualTo(Distribution(clean)), "both blends at 0 is the search as it was");
+            Assert.That(zero.Choice!.Label, Is.EqualTo(clean.Choice!.Label));
+
+            var changed = new List<string>();
+            foreach ((float policy, float value) in new[] { (1f, 0f), (0f, 1f), (0.5f, 0.5f) })
+            {
+                UctOptions guided = plain with { Net = NetGuidance.Create(net, policy, value) };
+                SearchResult first = await UctSearch.RunAsync(snapshot, guided, new HandWeightedEvaluator());
+                SearchResult second = await UctSearch.RunAsync(snapshot, guided, new HandWeightedEvaluator());
+                Assert.That(first.Choice, Is.Not.Null, $"policy {policy} value {value}: the guided search plays something");
+                Assert.That(Distribution(second), Is.EqualTo(Distribution(first)), $"policy {policy} value {value}: reproducible");
+                if (Distribution(first) != Distribution(clean)) changed.Add($"{policy}/{value}");
+                Assert.That(first.RootBranches.OrderBy(u => u.UnitIndex).Select(u => (u.UnitIndex, u.Prior)),
+                    Is.EqualTo(clean.RootBranches.OrderBy(u => u.UnitIndex).Select(u => (u.UnitIndex, u.Prior))),
+                    "the recorded unit priors are the hand priors");
+                foreach (RootUnitStat unit in first.RootBranches.Where(u => u.Edges.Count > 0))
+                {
+                    RootUnitStat? same = clean.RootBranches.FirstOrDefault(u => u.UnitIndex == unit.UnitIndex && u.Edges.Count > 0);
+                    if (same == null) continue;
+                    Assert.That(unit.Edges.OrderBy(e => e.EdgeIndex).Select(e => (e.EdgeIndex, e.Prior)),
+                        Is.EqualTo(same.Edges.OrderBy(e => e.EdgeIndex).Select(e => (e.EdgeIndex, e.Prior))),
+                        "the recorded edge priors are the hand priors");
+                }
+            }
+
+            Assert.That(changed, Does.Contain("1/0").And.Contain("0/1"), "the net's priors and its value each move the search");
+
+            // The value head as a leaf: a complementary pair in [0, 1] on a real two-side board.
+            GameDataStore store = new JsonSnapshot(snapshot).Materialize();
+            SideMap sides = SideMap.FromStore(store);
+            SideValues values = new TokenNetEvaluator(net).Evaluate(new TableState(store),
+                new FDG.Rules.Dispatch.RuleEvaluator(new ProbabilisticDiceRoller()), sides);
+            Assert.That(values.IsComplementaryTwoSide(), Is.True);
         }
 
         [Test]

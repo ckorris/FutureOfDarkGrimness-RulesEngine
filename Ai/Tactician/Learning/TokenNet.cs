@@ -37,6 +37,13 @@ namespace FDG.Ai.Tactician.Learning
         public int Heads { get; }
         public int WeightCount { get; }
 
+        /// <summary>
+        /// Whether the weights were trained with the two activation-boundary globals zeroed
+        /// (<c>zero_globals</c> in the export) - what a search must serve, since a tree node has no
+        /// boundary to read them from (<see cref="Search.TokenNetBoard"/>).
+        /// </summary>
+        public bool TrainedWithoutBoundary { get; }
+
         /// <summary>The trunk's output: one row of <see cref="TokenNet.Width"/> floats per token.</summary>
         public sealed class Hidden
         {
@@ -63,6 +70,11 @@ namespace FDG.Ai.Tactician.Learning
             Heads = config.GetProperty("heads").GetInt32();
             _useTerrain = config.GetProperty("terrain").GetBoolean();
             _priorInput = config.TryGetProperty("prior_input", out JsonElement prior) && prior.GetBoolean();
+            var zeroed = new HashSet<int>();
+            if (root.TryGetProperty("zero_globals", out JsonElement zeroGlobals))
+                foreach (JsonElement index in zeroGlobals.EnumerateArray()) zeroed.Add(index.GetInt32());
+            TrainedWithoutBoundary = zeroed.Contains(Search.TokenNetBoard.ActivationFracIndex)
+                && zeroed.Contains(Search.TokenNetBoard.ActingSideIsFirstIndex);
             if (Width % Heads != 0) throw new InvalidDataException($"width {Width} is not a multiple of heads {Heads}");
 
             JsonElement tensors = root.GetProperty("tensors");

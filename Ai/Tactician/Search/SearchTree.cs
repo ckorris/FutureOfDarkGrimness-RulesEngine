@@ -116,7 +116,7 @@ namespace FDG.Ai.Tactician.Search
                 {
                     // Self-play exploration (#191 Phase D): the noisy prior decides the ORDER units are
                     // widened in. Index stays the action space's own, so workers still merge by it.
-                    float[] mixed = noise.Mix(units.Select(u => u.Prior).ToList(), key: -1);
+                    float[] mixed = noise.Mix(units.Select(u => u.SearchPrior).ToList(), key: -1);
                     for (int i = 0; i < units.Count; i++) units[i].SearchPrior = mixed[i];
                     units = units.OrderByDescending(u => u.SearchPrior).ToList();
                 }
@@ -144,7 +144,7 @@ namespace FDG.Ai.Tactician.Search
                 List<SearchEdge> edges = _space.EnumerateEdges(node, unit).ToList();
                 if (node.Depth == 0 && Options.RootNoise is { Epsilon: > 0f } noise && edges.Count > 1)
                 {
-                    float[] mixed = noise.Mix(edges.Select(e => e.Prior).ToList(), key: unit.Index);
+                    float[] mixed = noise.Mix(edges.Select(e => e.SearchPrior).ToList(), key: unit.Index);
                     for (int i = 0; i < edges.Count; i++) edges[i].SearchPrior = mixed[i];
                     edges = edges.OrderByDescending(e => e.SearchPrior).ToList();
                 }

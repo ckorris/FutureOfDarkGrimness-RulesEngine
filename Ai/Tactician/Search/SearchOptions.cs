@@ -64,6 +64,12 @@ namespace FDG.Ai.Tactician.Search
         /// </summary>
         public RootExploration? RootNoise { get; init; }
 
+        /// <summary>
+        /// A token net blended into both prior levels (#191 Phase D step D6); null = the hand priors alone.
+        /// Set per search by <see cref="UctSearch"/> from <see cref="UctOptions.Net"/>.
+        /// </summary>
+        public NetGuidance? Net { get; init; }
+
         /// <summary>Children a node (or a unit branch) may have after <paramref name="visits"/> visits; never below 1.</summary>
         public int AllowedChildren(int visits) =>
             Math.Max(1, (int)MathF.Ceiling(WideningC * MathF.Pow(Math.Max(visits, 0), WideningAlpha)));

@@ -156,6 +156,8 @@ namespace FDG.Ai.Tactician.Search
             // snapshot - the same state, and from here on every child is a typed clone that shares
             // the terrain, exactly as a live game's root does.
             if (snapshot is JsonSnapshot json) snapshot = StoreSnapshot.Capture(json.Materialize());
+            if (options.Net is { } net) evaluator = net.Leaf(evaluator);
+            NetGuidance? policy = options.Net is { GuidesPolicy: true } guiding ? guiding : null;
             SearchTree.RootBoundary boundary;
             try
             {
@@ -181,6 +183,7 @@ namespace FDG.Ai.Tactician.Search
                 SearchOptions treeOptions = options.Tree with
                 {
                     WorkerSeed = workerSeed, Cancellation = deadline.Token, RootNoise = options.RootNoise,
+                    Net = policy,
                 };
                 return Task.FromResult(SearchTree.FromRoot(boundary, treeOptions,
                     new TacticianActionSpace(treeOptions), evaluator));
@@ -498,6 +501,12 @@ namespace FDG.Ai.Tactician.Search
 
         /// <summary>This search's exploration; null = the search exactly as it always was.</summary>
         public RootExploration? RootNoise { get; init; }
+
+        /// <summary>
+        /// A token net steering this search's priors and leaf value (#191 Phase D step D6); null =
+        /// the search exactly as it always was. A lab knob: no shipped profile sets it.
+        /// </summary>
+        public NetGuidance? Net { get; init; }
 
         public int BudgetMsFor(int rootUnits) =>
             Math.Clamp(BaseBudgetMs + BudgetMsPerRootUnit * Math.Max(0, rootUnits), BaseBudgetMs, MaxBudgetMs);

@@ -1,3 +1,4 @@
+using FDG.Ai.Tactician.Learning;
 using FDG.Ai.Tactician.Resolvers;
 using FDG.Data;
 using FDG.Rules.Dispatch;
@@ -25,6 +26,7 @@ namespace FDG.Ai.Tactician.Search
     {
         private readonly SearchOptions _options;
         private TacticianRuleLookup? _rules; // #474 phase 3d: shared by the search's workers
+        private readonly TokenNetBoard.Shared _netShared = new();
 
         public TacticianActionSpace(SearchOptions options) => _options = options;
 
@@ -88,7 +90,60 @@ namespace FDG.Ai.Tactician.Search
                 int i = order[rank];
                 branches.Add(new UnitBranch(rank, units[i].Reference, units[i].GetValue().Name, priors[i]));
             }
-            return branches;
+            return GuideUnits(node, scratch, branches);
+        }
+
+        // #191 Phase D step D6: the net's unit head blended into the search prior. Prior (the hand
+        // softmax, what the exporter writes and the net reads) and Index (hand order, what workers
+        // merge by) do not move; SearchPrior and the widening order do.
+        private List<UnitBranch> GuideUnits(SearchNode node, Scratch scratch, List<UnitBranch> branches)
+        {
+            if (_options.Net is not { GuidesPolicy: true } guide || branches.Count < 2) return branches;
+            TokenNetBoard board = Board(node, scratch, guide);
+            var logits = new float[branches.Count];
+            for (int i = 0; i < branches.Count; i++)
+            {
+                int row = board.Units.IndexOf(scratch.Store.GetDataBinding<UnitData>(branches[i].Unit).GetValue().ID);
+                if (row < 0) return branches; // a unit the tokens do not describe: the hand order stands
+                logits[i] = guide.Net.UnitLogit(board.Hidden, row, branches[i].Prior);
+            }
+            float[] net = Softmax(logits);
+            for (int i = 0; i < branches.Count; i++)
+                branches[i].SearchPrior = guide.PolicyBlend * net[i] + (1f - guide.PolicyBlend) * branches[i].Prior;
+            return branches.OrderByDescending(b => b.SearchPrior).ThenBy(b => b.Index).ToList();
+        }
+
+        // The move head, same rule. The hand priors of a branch need not sum to one (Cast and
+        // Disembark take the mean prior on top), so the net's share is scaled to the hand total and
+        // the branch keeps the prior mass PUCT saw before.
+        private List<SearchEdge> GuideEdges(SearchNode node, Scratch scratch, UnitBranch unit, List<SearchEdge> edges)
+        {
+            if (_options.Net is not { GuidesPolicy: true } guide || edges.Count < 2) return edges;
+            TokenNetBoard board = Board(node, scratch, guide);
+            int row = board.Units.IndexOf(scratch.Store.GetDataBinding<UnitData>(unit.Unit).GetValue().ID);
+            if (row < 0) return edges;
+            var logits = new float[edges.Count];
+            float handTotal = 0f;
+            for (int i = 0; i < edges.Count; i++)
+            {
+                TokenEncoder.CandidateTokens candidate =
+                    TokenEncoder.EncodeCandidate(edges[i].Prescription, board.Units, board.Objectives, row);
+                logits[i] = guide.Net.MoveLogit(board.Hidden, row, candidate.Features, candidate.TargetEnemy,
+                    candidate.TargetObjective, candidate.TargetAlly, edges[i].Prior);
+                handTotal += edges[i].Prior;
+            }
+            float[] net = Softmax(logits);
+            for (int i = 0; i < edges.Count; i++)
+                edges[i].SearchPrior = guide.PolicyBlend * net[i] * handTotal + (1f - guide.PolicyBlend) * edges[i].Prior;
+            return edges.OrderByDescending(e => e.SearchPrior).ThenBy(e => e.Index).ToList();
+        }
+
+        private TokenNetBoard Board(SearchNode node, Scratch scratch, NetGuidance guide)
+        {
+            var timing = SearchTiming.Start();
+            scratch.Board ??= TokenNetBoard.Encode(guide.Net, scratch.Table, node.ActingPlayer, _netShared);
+            SearchTiming.Stop(SearchTiming.Stage.Scoring, timing);
+            return scratch.Board;
         }
 
         public IReadOnlyList<SearchEdge> EnumerateEdges(SearchNode node, UnitBranch unit)
@@ -198,7 +253,7 @@ namespace FDG.Ai.Tactician.Search
                     new SimulationService.Prescription(unit.Unit, CoreRuleCatalog.DisembarkRuleName), meanPrior,
                     $"{self.Name}: Disembark"));
             }
-            return edges;
+            return GuideEdges(node, scratch, unit, edges);
         }
 
         private static float[] Softmax(float[] scores)
@@ -219,6 +274,7 @@ namespace FDG.Ai.Tactician.Search
             public TacticianPlanner Planner = null!;
             public TacticianActivationResolver Activation = null!;
             public bool SeeThroughFriendlyUnits;
+            public TokenNetBoard? Board;
         }
 
         private Scratch Load(SearchNode node)

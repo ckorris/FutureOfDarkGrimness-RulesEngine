@@ -157,6 +157,7 @@ namespace FDG.Ai.Tactician.Search
             // the terrain, exactly as a live game's root does.
             if (snapshot is JsonSnapshot json) snapshot = StoreSnapshot.Capture(json.Materialize());
             if (options.Net is { } net) evaluator = net.Leaf(evaluator);
+            if (options.RoundEndWeight > 0f) evaluator = new RoundEndCorrectedEvaluator(evaluator, options.RoundEndWeight);
             NetGuidance? policy = options.Net is { GuidesPolicy: true } guiding ? guiding : null;
             SearchTree.RootBoundary boundary;
             try
@@ -507,6 +508,13 @@ namespace FDG.Ai.Tactician.Search
         /// the search exactly as it always was. A lab knob: no shipped profile sets it.
         /// </summary>
         public NetGuidance? Net { get; init; }
+
+        /// <summary>
+        /// #191 (2026-12-17): how much of <see cref="RoundEndProjection"/>'s predicted change in objective
+        /// margin is added to every leaf value (<see cref="RoundEndCorrectedEvaluator"/>). 0 = off, the
+        /// search as it shipped; a lab bench sets it (<c>bench --round-end W</c>).
+        /// </summary>
+        public float RoundEndWeight { get; init; }
 
         public int BudgetMsFor(int rootUnits) =>
             Math.Clamp(BaseBudgetMs + BudgetMsPerRootUnit * Math.Max(0, rootUnits), BaseBudgetMs, MaxBudgetMs);

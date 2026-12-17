@@ -51,9 +51,19 @@ namespace FDG.Ai.Tactician
         /// a marker's current owner outside every side (never, in practice) reads as neutral.
         /// </summary>
         public static SideTally[] Project(ITableState state, RuleEvaluator evaluator,
-            IReadOnlyList<IReadOnlyList<PlayerID>> sides)
+            IReadOnlyList<IReadOnlyList<PlayerID>> sides) => Project(state, evaluator, sides, out _);
+
+        /// <summary>
+        /// As <see cref="Project(ITableState, RuleEvaluator, IReadOnlyList{IReadOnlyList{PlayerID}})"/>, and
+        /// also <paramref name="heldNow"/>: the markers each side would hold if the round ended this instant
+        /// (the tally's own starting point), so a caller can price the CHANGE the remaining activations
+        /// are projected to make (<see cref="Search.RoundEndCorrectedEvaluator"/>, any round).
+        /// </summary>
+        public static SideTally[] Project(ITableState state, RuleEvaluator evaluator,
+            IReadOnlyList<IReadOnlyList<PlayerID>> sides, out int[] heldNow)
         {
             int sideCount = sides.Count;
+            heldNow = new int[sideCount];
             var terrain = TacticalAnalysis.TerrainOf(state);
             List<ObjectiveProjection> projections = TacticalAnalysis.ProjectObjectives(state);
             int markerCount = projections.Count;
@@ -77,6 +87,7 @@ namespace FDG.Ai.Tactician
                 baseSide[m] = p.ProjectedOwner.HasValue ? SideOf(p.ProjectedOwner.Value) : -1;
                 holderInRange[m] = baseSide[m] >= 0
                     && p.PlayersInRange.Any(player => SideOf(player) == baseSide[m]);
+                if (baseSide[m] >= 0) heldNow[baseSide[m]]++;
             }
 
             // Movers: unactivated, seize-eligible, off every marker. Reach per marker, both kinds.

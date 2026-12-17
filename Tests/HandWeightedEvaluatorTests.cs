@@ -269,6 +269,34 @@ namespace FDG.Tests
                 $"an enemy that will walk onto the marker costs ~0.75 of it, not v2's half: delta={safe - threatened:F4}");
         }
 
+        // --- #191 2026-12-17: the round-end correction on ANY leaf, in ANY round --------------------
+
+        [Test]
+        public void RoundEndCorrection_PricesAMarkerAnUnactivatedEnemyWillWalkOnto_InAnEarlyRound_AndIsOffAtZero()
+        {
+            MakeUnit(_us, 3, atX: 30f, atZ: 30f); // holds the marker
+            _store.Create(new ObjectiveData(new Position(30f, 30f), _store));
+            DataBinding<UnitData> enemy = MakeUnit(_them, 3, atX: 30f, atZ: 40f); // 10" out, rush 12
+            SetRound(2);
+            SideMap sides = SideMap.FromSlots(new[] { (_us, 0), (_them, 1) });
+            int us = sides.SideOf(_us), them = sides.SideOf(_them);
+            var flat = new TerminalOnlyEvaluator(); // 0.5 each: the correction is all that moves
+            var corrected = new RoundEndCorrectedEvaluator(flat, 1f);
+
+            SideValues off = new RoundEndCorrectedEvaluator(flat, 0f).Evaluate(_tableState, _evaluator, sides);
+            Assert.That(off[us], Is.EqualTo(0.5f), "weight 0 is the inner evaluator");
+
+            SideValues threatened = corrected.Evaluate(_tableState, _evaluator, sides);
+            // One marker, ours now, denied (neutral) at round end: our margin falls by 1 of 1 -> 0.5 x weight.
+            Assert.That(threatened[us], Is.EqualTo(0f).Within(1e-5f), "the marker we are about to lose is priced now");
+            Assert.That(threatened[us] + threatened[them], Is.EqualTo(1f).Within(1e-5f), "two sides stay complementary");
+
+            Activate(enemy);
+            SideValues safe = corrected.Evaluate(_tableState, _evaluator, sides);
+            Assert.That(safe[us], Is.EqualTo(0.5f).Within(1e-5f), "an enemy that has already activated cannot take it this round");
+            Assert.That(() => new RoundEndCorrectedEvaluator(flat, 2.5f), Throws.InstanceOf<ArgumentOutOfRangeException>());
+        }
+
         [Test]
         public void LastRound_OneEnemyUnit_DeniesOnlyOneOfTwoMarkers()
         {

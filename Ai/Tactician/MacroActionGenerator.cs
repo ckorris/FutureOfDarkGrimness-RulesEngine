@@ -724,7 +724,9 @@ namespace FDG.Ai.Tactician
                     routedContact + MovementPlanner.ChargeContactTargetGapInches);
                 move = MovementPlanner.PlanMoveToward(unit, living, tableState, contactGoal,
                     chargeReach, chargeReach, chargeBudgetFor,
-                    canMoveThroughEnemies, ignoresDifficult, ignoresAllTerrain, scene: scene);
+                    canMoveThroughEnemies, ignoresDifficult, ignoresAllTerrain, scene: scene,
+                    // The charge's goal is base contact with an enemy: its target must not be an obstacle.
+                    routeAroundUnits: false);
                 move = MovementPlanner.NudgeToContact(move, unit, living, tableState, enemy,
                     chargeBudgetFor, enemyFootprints, canMoveThroughEnemies,
                     ignoresDifficult, ignoresAllTerrain, terrain, scene);
@@ -754,6 +756,11 @@ namespace FDG.Ai.Tactician
         /// test), never by the centroid - which is far from the marker by design.
         /// </summary>
         private const float SliverMarginInches = 0.4f;
+        /// <summary>Ring search for a Contest aim (see PlanContest): steps each way, their size, and the gap
+        /// an aim point must keep from every enemy base.</summary>
+        private const int ContestRingSteps = 5;
+        private const float ContestRingStepRadians = MathF.PI / 7.5f; // 24 degrees: +-120 in five steps
+        private const float ContestAimClearanceInches = 0.15f;
 
         private static MacroAction PlanContest(DataBinding<UnitData> unit, List<DataBinding<ModelData>> living,
             ITableState tableState, UnitData self, IObjective objective, Position start,
@@ -774,6 +781,41 @@ namespace FDG.Ai.Tactician
 
             float leadNow = TacticalAnalysis.MinBaseEdgeDistanceToPoint(self, marker);
             float lead = TacticalAnalysis.MinEndBaseEdgeDistanceToPoint(move, marker);
+
+            // #191 Phase D (2026-12-24): the aim above is the ring point on the straight line to the
+            // marker. When the marker's holders stand on that point the file halves short, though a free
+            // spot a few inches round the ring would have put the lead model in. Walk the ring both ways
+            // from the approach and take the first aim that is clear of enemy bases, within the budget,
+            // and actually arrives.
+            if (scene is { RouteAroundUnits: true } && lead > TacticalAnalysis.ObjectiveSeizureRadiusInches)
+            {
+                float approachX = start.x - marker.x, approachZ = start.z - marker.z;
+                float approach = MathF.Atan2(approachZ, approachX);
+                for (int step = 1; step <= ContestRingSteps * 2; step++)
+                {
+                    float angle = approach + ((step + 1) / 2) * ContestRingStepRadians * (step % 2 == 1 ? 1f : -1f);
+                    var aim = new Position(marker.x + MathF.Cos(angle) * aimDistance,
+                        marker.z + MathF.Sin(angle) * aimDistance);
+                    if (Distance(start, aim) > safeBudget + leadRadius) continue;
+                    bool onAnEnemy = false;
+                    foreach (EnemyModelFootprint enemy in scene.Enemies)
+                    {
+                        float gap = Distance(aim, enemy.Center) - enemy.BaseShape.CircumscribedRadiusInches - leadRadius;
+                        if (gap >= ContestAimClearanceInches) continue;
+                        onAnEnemy = true;
+                        break;
+                    }
+                    if (onAnEnemy) continue;
+                    (List<ModelMoveEntry> retry, _) = MovementPlanner.PlanSliverAlongRoute(
+                        unit, living, tableState, aim, safeBudget, safeBudget, budget.PerModel,
+                        canMoveThroughEnemies, ignoresDifficult, ignoresAllTerrain, sharedGrid, scene);
+                    float retryLead = TacticalAnalysis.MinEndBaseEdgeDistanceToPoint(retry, marker);
+                    if (retryLead > TacticalAnalysis.ObjectiveSeizureRadiusInches) continue;
+                    move = retry;
+                    lead = retryLead;
+                    break;
+                }
+            }
             Position end = MoveCentroid(move, living);
             EFeasibility feasibility = lead <= TacticalAnalysis.ObjectiveSeizureRadiusInches
                 ? EFeasibility.Reachable

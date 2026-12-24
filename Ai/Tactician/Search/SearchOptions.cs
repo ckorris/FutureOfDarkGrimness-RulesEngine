@@ -78,7 +78,7 @@ namespace FDG.Ai.Tactician.Search
 
         /// <summary>#191 Phase D: candidates re-route around enemy units in the lane
         /// (<see cref="MovementPlanner.PlanningScene.RouteAroundUnits"/>). Set from <see cref="UctOptions.RouteAroundUnits"/>.</summary>
-        public bool RouteAroundUnits { get; init; }
+        public bool RouteAroundUnits { get; init; } = true;
 
         /// <summary>Children a node (or a unit branch) may have after <paramref name="visits"/> visits; never below 1.</summary>
         public int AllowedChildren(int visits) =>

@@ -74,7 +74,7 @@ namespace FDG.Ai.Tactician
         public static List<MacroAction> Enumerate(RuleEvaluator evaluator, ITableState tableState,
             DataBinding<UnitData> unit, int candidateBudget = DefaultCandidateBudget,
             bool seeThroughFriendlyUnits = false, Func<MacroAction, float>? rank = null,
-            bool routeAroundUnits = false)
+            bool routeAroundUnits = true)
         {
             var __probe = global::FDG.Ai.Tactician.Search.SearchTiming.Start();
             try

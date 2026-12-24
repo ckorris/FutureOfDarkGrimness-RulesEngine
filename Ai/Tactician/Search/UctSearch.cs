@@ -525,7 +525,7 @@ namespace FDG.Ai.Tactician.Search
         public PlanOptions? Plan { get; init; }
 
         /// <summary>#191 Phase D: move candidates re-route around enemy units standing in their lane. Off = shipped.</summary>
-        public bool RouteAroundUnits { get; init; }
+        public bool RouteAroundUnits { get; init; } = true;
 
         public int BudgetMsFor(int rootUnits) =>
             Math.Clamp(BaseBudgetMs + BudgetMsPerRootUnit * Math.Max(0, rootUnits), BaseBudgetMs, MaxBudgetMs);

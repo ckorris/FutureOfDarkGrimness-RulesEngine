@@ -47,7 +47,7 @@ namespace FDG.Ai.Tactician
         /// (<c>enemyLeft=0</c> is the plain case: nobody can answer the move).
         /// </summary>
         public static string? AuditLastRound(ITableState state, RuleEvaluator evaluator, DataBinding<UnitData> binding,
-            PlayerID player, MacroAction? chosen, bool routeAroundUnits = false)
+            PlayerID player, MacroAction? chosen, bool routeAroundUnits = true)
         {
             UnitData unit = binding.GetValue();
             List<ObjectiveProjection> open = LastRoundOpenMarkers(state, evaluator, unit, player);

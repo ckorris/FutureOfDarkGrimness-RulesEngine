@@ -1,3 +1,4 @@
+using FDG.Data;
 using FDG.Rules.Dispatch;
 
 namespace FDG.Ai.Tactician
@@ -12,8 +13,9 @@ namespace FDG.Ai.Tactician
     public static class PlainCases
     {
         /// <summary>
-        /// Last round only: the markers this unit does not own, is not already standing on, and can put
-        /// a body on this activation (rush reach plus the seizure radius, straight line - an upper bound
+        /// Last round only: the markers where one more body changes the count (an empty neutral marker, or
+        /// one projected to an enemy) that this unit is not already standing on and can put a body on this
+        /// activation (rush reach plus the seizure radius, straight line - an upper bound
         /// on reach, so an audit miss still needs a look at the route). Empty outside the last round and
         /// for a unit that cannot seize.
         /// </summary>
@@ -27,6 +29,9 @@ namespace FDG.Ai.Tactician
             foreach (ObjectiveProjection projection in TacticalAnalysis.ProjectObjectives(state))
             {
                 if (TacticalAnalysis.IsProjectedOwnerAllied(state, projection, player)) continue;
+                // A neutral marker with anybody in range is contested: one more body changes nothing. Only an
+                // empty neutral marker (we seize it) or an enemy-projected one (we deny it) is a gain.
+                if (!projection.ProjectedOwner.HasValue && projection.PlayersInRange.Count > 0) continue;
                 float distance = TacticalAnalysis.MinBaseEdgeDistanceToPoint(unit, projection.Objective.Position);
                 if (distance <= TacticalAnalysis.ObjectiveSeizureRadiusInches || distance > reach) continue;
                 open.Add(projection);
@@ -36,26 +41,52 @@ namespace FDG.Ai.Tactician
 
         /// <summary>
         /// The audit line for one last-round decision, or null when the unit has no open marker in reach:
-        /// which markers were open, whether the chosen move ends a body on one, and whether the unit was
-        /// standing on a marker of its own side (leaving that can cost it).
+        /// which markers were open, whether the generator offers a move that ends a body on one
+        /// (<c>offered</c>), whether the chosen move does (<c>took</c>), whether the unit stands on a marker
+        /// of its own side, and how many units each side still has to activate after this one
+        /// (<c>enemyLeft=0</c> is the plain case: nobody can answer the move).
         /// </summary>
-        public static string? AuditLastRound(ITableState state, RuleEvaluator evaluator, IUnit unit,
+        public static string? AuditLastRound(ITableState state, RuleEvaluator evaluator, DataBinding<UnitData> binding,
             PlayerID player, MacroAction? chosen)
         {
+            UnitData unit = binding.GetValue();
             List<ObjectiveProjection> open = LastRoundOpenMarkers(state, evaluator, unit, player);
             if (open.Count == 0) return null;
-            bool took = chosen?.Move != null && open.Any(projection =>
-                TacticalAnalysis.MinEndBaseEdgeDistanceToPoint(chosen.Move, projection.Objective.Position)
+            bool Takes(MacroAction? action) => action?.Move != null && open.Any(projection =>
+                TacticalAnalysis.MinEndBaseEdgeDistanceToPoint(action.Move, projection.Objective.Position)
                 <= TacticalAnalysis.ObjectiveSeizureRadiusInches);
-            bool onOwn = TacticalAnalysis.ProjectObjectives(state).Any(projection =>
-                TacticalAnalysis.IsProjectedOwnerAllied(state, projection, player)
-                && TacticalAnalysis.MinBaseEdgeDistanceToPoint(unit, projection.Objective.Position)
-                    <= TacticalAnalysis.ObjectiveSeizureRadiusInches);
+            bool offered = MacroActionGenerator.Enumerate(evaluator, state, binding).Any(Takes);
+            // "yes" = standing on a marker projected ours that we do not own yet (leaving gives it up);
+            // "sticky" = standing on one we already own (it stays ours unless an enemy walks on).
+            string onOwn = "no";
+            foreach (ObjectiveProjection projection in TacticalAnalysis.ProjectObjectives(state))
+            {
+                if (!TacticalAnalysis.IsProjectedOwnerAllied(state, projection, player)
+                    || TacticalAnalysis.MinBaseEdgeDistanceToPoint(unit, projection.Objective.Position)
+                        > TacticalAnalysis.ObjectiveSeizureRadiusInches) continue;
+                bool owned = projection.Objective.OwnerID is { } owner && TacticalAnalysis.AreAllied(state, player, owner);
+                if (!owned) { onOwn = "yes"; break; }
+                onOwn = "sticky";
+            }
+            int friendsLeft = 0, enemyLeft = 0;
+            foreach (IArmy army in state.Armies.Objects)
+            {
+                if (army is not ArmyData data) continue;
+                bool allied = TacticalAnalysis.AreAllied(state, player, army.PlayerID);
+                foreach (DataBinding<UnitData> other in data.UnitBindings)
+                {
+                    UnitData candidate = other.GetValue();
+                    if (ReferenceEquals(candidate, unit) || !candidate.Models.Any(model => model.GetIsAlive())
+                        || candidate.Tokens.HasToken(Rules.Foundation.TokenType.ActivatedThisRound)) continue;
+                    if (allied) friendsLeft++; else enemyLeft++;
+                }
+            }
             string markers = string.Join(" ", open.Select(projection =>
                 $"({projection.Objective.Position.x:F0},{projection.Objective.Position.z:F0})" +
                 (projection.ProjectedOwner.HasValue ? "enemy" : "neutral")));
-            return $"audit last-round {unit.Name}: open={markers} took={(took ? "yes" : "no")} " +
-                   $"onOwn={(onOwn ? "yes" : "no")} intent={chosen?.Intent.ToString() ?? "none"}";
+            return $"audit last-round {unit.Name}: open={markers} offered={(offered ? "yes" : "no")} " +
+                   $"took={(Takes(chosen) ? "yes" : "no")} onOwn={onOwn} " +
+                   $"friendsLeft={friendsLeft} enemyLeft={enemyLeft} intent={chosen?.Intent.ToString() ?? "none"}";
         }
     }
 }

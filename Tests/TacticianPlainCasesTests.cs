@@ -44,8 +44,9 @@ namespace FDG.Tests
             List<MacroAction> candidates = MacroActionGenerator.Enumerate(_evaluator, _tableState, walker);
             MacroAction rush = candidates.First(c => c.Intent == EMacroIntent.RushObjective);
             MacroAction hold = candidates.First(c => c.Intent == EMacroIntent.Hold);
-            Assert.That(PlainCases.AuditLastRound(_tableState, _evaluator, walker.GetValue(), _us, rush), Does.Contain("took=yes"));
-            Assert.That(PlainCases.AuditLastRound(_tableState, _evaluator, walker.GetValue(), _us, hold), Does.Contain("took=no"));
+            Assert.That(PlainCases.AuditLastRound(_tableState, _evaluator, walker, _us, rush),
+                Does.Contain("offered=yes took=yes").And.Contain("enemyLeft=1"));
+            Assert.That(PlainCases.AuditLastRound(_tableState, _evaluator, walker, _us, hold), Does.Contain("took=no"));
         }
 
         [Test]
@@ -56,7 +57,7 @@ namespace FDG.Tests
             Marker(10f, 20f);
             SetRound(GameWideConstants.NUMBER_OF_ROUNDS - 1);
             Assert.That(PlainCases.LastRoundOpenMarkers(_tableState, _evaluator, walker.GetValue(), _us), Is.Empty);
-            Assert.That(PlainCases.AuditLastRound(_tableState, _evaluator, walker.GetValue(), _us, null), Is.Null);
+            Assert.That(PlainCases.AuditLastRound(_tableState, _evaluator, walker, _us, null), Is.Null);
 
             SetRound(GameWideConstants.NUMBER_OF_ROUNDS);
             Marker(10f, 11f); // the unit is standing on this one

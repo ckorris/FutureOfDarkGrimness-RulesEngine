@@ -73,7 +73,7 @@ namespace FDG.Ai.Tactician.Search
 
             if (request.ValidOptions.Count > 0)
             {
-                await TrySearchAndPrescribe();
+                await TrySearchAndPrescribe(request.TargetPlayerID);
             }
 
             return await _policy.Resolve(request);
@@ -85,7 +85,7 @@ namespace FDG.Ai.Tactician.Search
         /// ONE unit can activate: level 2 (which action that unit takes) is the half that still has
         /// a choice in it, and the activation resolver consumes a single-option prescription fine.
         /// </summary>
-        private async Task TrySearchAndPrescribe()
+        private async Task TrySearchAndPrescribe(PlayerID player)
         {
             // Save needs the concrete store for its type map; a read model over anything else means
             // no search here (there is no such implementation today - this is the honest degrade).
@@ -121,16 +121,24 @@ namespace FDG.Ai.Tactician.Search
                 DataBinding<UnitData>? unit = choice.Prescription.Unit.HasValue
                     ? store.GetDataBinding<UnitData>(choice.Prescription.Unit.Value)
                     : null;
-                _planner.Prescribe(unit, choice.Prescription.Action,
-                    choice.Prescription.Macro == null
-                        ? null
-                        : SimulationService.Rebind(choice.Prescription.Macro, store));
+                MacroAction? macro = choice.Prescription.Macro == null
+                    ? null
+                    : SimulationService.Rebind(choice.Prescription.Macro, store);
+                _planner.Prescribe(unit, choice.Prescription.Action, macro);
                 LastPrescription = choice.Prescription;
                 _planner.LastSearch = result;
 
                 Count(fellBack: false,
                     $"{choice.Label} ({choice.Visits} visits, {result.Iterations} iterations, " +
                     $"{result.Nodes} nodes, depth {result.MaxDepth}, {result.ElapsedMs}ms)");
+
+                // Measurement only (PlainCases): narrate last-round decisions that had an open marker in reach.
+                if (_log != null && unit != null
+                    && PlainCases.AuditLastRound(_tableState, _planner.Evaluator, unit.GetValue(), player,
+                        macro) is { } audit)
+                {
+                    _log(audit);
+                }
             }
             catch (Exception exception)
             {

@@ -245,6 +245,9 @@ namespace FDG.Ai.Tactician
         /// </summary>
         public Search.SearchResult? LastSearch { get; internal set; }
 
+        /// <summary>The planner's rule evaluator, for board-reading callers beside it (the audit lines).</summary>
+        internal RuleEvaluator Evaluator => _evaluator;
+
         // --- prescription seam (#191 B1 step 5b) ---------------------------------------------------
         // B0's finding 4: a decision injected at the registry/wire boundary BYPASSES the resolver,
         // so BeginActivation never runs and every later request in that activation is answered by a

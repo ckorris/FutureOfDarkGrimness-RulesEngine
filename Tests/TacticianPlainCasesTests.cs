@@ -45,7 +45,7 @@ namespace FDG.Tests
             MacroAction rush = candidates.First(c => c.Intent == EMacroIntent.RushObjective);
             MacroAction hold = candidates.First(c => c.Intent == EMacroIntent.Hold);
             Assert.That(PlainCases.AuditLastRound(_tableState, _evaluator, walker, _us, rush),
-                Does.Contain("offered=yes took=yes").And.Contain("enemyLeft=1"));
+                Does.Contain("offered=yes why=- took=yes").And.Contain("enemyLeft=1"));
             Assert.That(PlainCases.AuditLastRound(_tableState, _evaluator, walker, _us, hold), Does.Contain("took=no"));
         }
 

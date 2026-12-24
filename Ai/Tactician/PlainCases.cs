@@ -68,6 +68,31 @@ namespace FDG.Ai.Tactician
                 if (!owned) { onOwn = "yes"; break; }
                 onOwn = "sticky";
             }
+            // Why a marker in straight-line reach has no arriving candidate: "terrain" = the route around
+            // impassible/difficult ground is itself too long; "bodies" = the terrain route fits the rush, so
+            // what stopped the move is units in the lane (or the formation); "-" when a move was offered.
+            string why = "-";
+            if (!offered)
+            {
+                var living = unit.ModelBindings.Where(model => model.GetValue().GetIsAlive()).ToList();
+                float radius = MovementPlanner.TerrainClearanceRadius(living);
+                var from = new Position(living.Average(model => model.GetValue().Position.x),
+                    living.Average(model => model.GetValue().Position.z));
+                List<ITerrain> terrain = TacticalAnalysis.TerrainOf(state).ToList();
+                bool flies = MovementRuleQueries.IgnoresAllTerrain(unit, evaluator);
+                bool strider = MovementRuleQueries.IgnoresDifficultTerrain(unit, evaluator);
+                float rush = TacticalAnalysis.RushDistance(unit, evaluator, terrain);
+                bool fits = open.Any(projection =>
+                {
+                    Position goal = projection.Objective.Position;
+                    float length = flies
+                        ? MathF.Sqrt((goal.x - from.x) * (goal.x - from.x) + (goal.z - from.z) * (goal.z - from.z))
+                        : RouteMetrics.Length(RouteMetrics.Route(terrain,
+                            () => TerrainGridCache.Get(terrain, radius, strider), from, goal, radius, strider));
+                    return length - TacticalAnalysis.ObjectiveSeizureRadiusInches - radius <= rush;
+                });
+                why = fits ? "bodies" : "terrain";
+            }
             int friendsLeft = 0, enemyLeft = 0;
             foreach (IArmy army in state.Armies.Objects)
             {
@@ -84,7 +109,7 @@ namespace FDG.Ai.Tactician
             string markers = string.Join(" ", open.Select(projection =>
                 $"({projection.Objective.Position.x:F0},{projection.Objective.Position.z:F0})" +
                 (projection.ProjectedOwner.HasValue ? "enemy" : "neutral")));
-            return $"audit last-round {unit.Name}: open={markers} offered={(offered ? "yes" : "no")} " +
+            return $"audit last-round {unit.Name}: open={markers} offered={(offered ? "yes" : "no")} why={why} " +
                    $"took={(Takes(chosen) ? "yes" : "no")} onOwn={onOwn} " +
                    $"friendsLeft={friendsLeft} enemyLeft={enemyLeft} intent={chosen?.Intent.ToString() ?? "none"}";
         }

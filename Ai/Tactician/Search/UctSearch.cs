@@ -158,6 +158,7 @@ namespace FDG.Ai.Tactician.Search
             if (snapshot is JsonSnapshot json) snapshot = StoreSnapshot.Capture(json.Materialize());
             if (options.Net is { } net) evaluator = net.Leaf(evaluator);
             if (options.RoundEndWeight > 0f) evaluator = new RoundEndCorrectedEvaluator(evaluator, options.RoundEndWeight);
+            if (options.Plan is { LeafWeight: > 0f } planned) evaluator = new JobProgressEvaluator(evaluator, planned.LeafWeight);
             NetGuidance? policy = options.Net is { GuidesPolicy: true } guiding ? guiding : null;
             SearchTree.RootBoundary boundary;
             try
@@ -184,7 +185,7 @@ namespace FDG.Ai.Tactician.Search
                 SearchOptions treeOptions = options.Tree with
                 {
                     WorkerSeed = workerSeed, Cancellation = deadline.Token, RootNoise = options.RootNoise,
-                    Net = policy,
+                    Net = policy, Plan = options.Plan,
                 };
                 return Task.FromResult(SearchTree.FromRoot(boundary, treeOptions,
                     new TacticianActionSpace(treeOptions), evaluator));
@@ -515,6 +516,13 @@ namespace FDG.Ai.Tactician.Search
         /// search as it shipped; a lab bench sets it (<c>bench --round-end W</c>).
         /// </summary>
         public float RoundEndWeight { get; init; }
+
+        /// <summary>
+        /// #191 plan layer (2026-12-24): unit jobs in the priors, a price on fire from several enemies,
+        /// job-directed lanes and, at <see cref="PlanOptions.LeafWeight"/> above zero, job closeness on the
+        /// leaf (<see cref="JobProgressEvaluator"/>). Null = off; a lab bench sets it (<c>bench --plan ...</c>).
+        /// </summary>
+        public PlanOptions? Plan { get; init; }
 
         public int BudgetMsFor(int rootUnits) =>
             Math.Clamp(BaseBudgetMs + BudgetMsPerRootUnit * Math.Max(0, rootUnits), BaseBudgetMs, MaxBudgetMs);

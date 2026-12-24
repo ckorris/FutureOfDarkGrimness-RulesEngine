@@ -171,6 +171,17 @@ namespace FDG.Ai.Tactician
         // #359: advance lanes of the friendlies that have not activated yet this round - the
         // endpoints the lane-block penalty charges against. Endpoint-independent, built lazily.
         private List<LaneGeometry.AdvanceLane>? _advanceLanes;
+
+        /// <summary>
+        /// #191 plan layer (2026-12-24): unit jobs credited in <see cref="Score"/>, a price on fire from
+        /// more than one enemy, and job-directed advance lanes. Null = off, the scorer as it shipped.
+        /// </summary>
+        public PlanOptions? Plan { get; init; }
+        private JobPlan? _jobPlan;
+
+        /// <summary>The side's jobs on the board as it stands this activation (null when the plan layer is off).</summary>
+        public JobPlan? Jobs => Plan == null || _activeUnit == null ? null
+            : _jobPlan ??= JobPlan.Build(_tableState, _evaluator, _activeUnit.GetValue().PlayerID);
         // #363: terrain snapshot for the offense term's sight-line test - the scorer must not
         // credit a volley the shoot stage will refuse (Blocking wall between endpoint and enemy).
         private List<ITerrain>? _terrainSnapshot;
@@ -396,6 +407,7 @@ namespace FDG.Ai.Tactician
             _drainAttempted = false;
             _drainTarget = null;
             _advanceLanes = null;
+            _jobPlan = null;
             _terrainSnapshot = null;
             _routeBaseRadius = null;
             _scoreEnemies = null;
@@ -1217,6 +1229,7 @@ namespace FDG.Ai.Tactician
             float shootingTotal = 0f;
             float shootingBlocked = 0f;
             float meleeReaching = 0f;
+            float focus = 0f; // #191 plan layer: every reply that reaches the endpoint, summed
             // #459: does this candidate move the unit at all? MovementStage stamps MovedThisRound only for a path
             // longer than 0" (#333 / #425 D4), so a Hold and a zero-length plan both leave the unit "unmoved".
             bool candidateMoves = candidate.Intent != EMacroIntent.Hold && Distance(now, end) > 0.0001f;
@@ -1440,7 +1453,12 @@ namespace FDG.Ai.Tactician
                     float share = Math.Max(TacticianWeights.RetaliationShareFloor,
                         incomingValue / (incomingValue + alt));
                     retaliation = Math.Max(retaliation, incomingValue * share);
-
+                    // #191 plan layer: the term above charges the single worst reply. An endpoint three
+                    // enemies reach is paid for three times; one that has already activated this round
+                    // replies only after we could have moved again, so it counts half.
+                    if (Plan != null)
+                        focus += incomingValue * share
+                            * (enemy.Tokens.HasToken(global::FDG.Rules.Foundation.TokenType.ActivatedThisRound) ? 0.5f : 1f);
                 }
                 // Arriving pressure (#191 idea 2): an enemy too far to answer THIS round prices
                 // nothing above, but one projected rush can put the endpoint inside its threat
@@ -1536,10 +1554,18 @@ namespace FDG.Ai.Tactician
             // posture-scaled, and (#466) priced at its own weight rather than the discounted retaliation
             // one: the enemy may not shoot, the mire always bites. Flying / Aircraft are exempt.
             float dangerousTerm = -(TacticianWeights.MoveDangerousTerrain * DangerousEndCost(candidate));
+            // #191 plan layer (off unless Plan is set): the unit's job, and the replies beyond the worst one.
+            float jobTerm = 0f, focusTerm = 0f;
+            if (Plan != null)
+            {
+                jobTerm = Plan.PriorWeight * JobProgress(now, end);
+                focusTerm = -(riskScale * Plan.FocusWeight * TacticianWeights.MoveRetaliation
+                    * Math.Max(0f, focus - retaliation));
+            }
 
             float substantive = offenseTerm + retaliationTerm + projectedThreatTerm + firingPositionTerm
                  + coverTerm + objectiveTerm + objectiveApproachTerm + approachTerm + screenTerm
-                 + laneBlockTerm + dangerousTerm;
+                 + laneBlockTerm + dangerousTerm + jobTerm + focusTerm;
 
             // #264 issue 2: the reachable bonus is a TIE-BREAK between candidates that are already
             // worth something ("if two plans are worth the same, take the one that actually gets
@@ -1551,8 +1577,22 @@ namespace FDG.Ai.Tactician
             float reachableTerm = tieBreak ? TacticianWeights.MoveReachableBonus : 0f;
             LastScoreTerms = new ScoreTerms(offenseTerm, retaliationTerm, projectedThreatTerm, firingPositionTerm,
                 coverTerm, objectiveTerm, objectiveApproachTerm, approachTerm, screenTerm, laneBlockTerm,
-                dangerousTerm, reachableTerm);
+                dangerousTerm, reachableTerm, jobTerm, focusTerm);
             return substantive + reachableTerm;
+        }
+
+        // #191 plan layer: this candidate's progress on the active unit's job, along the walking route
+        // (the same route and "on it" measure as the marker gradient below).
+        private float JobProgress(Position now, Position end)
+        {
+            UnitJob job = Jobs!.JobOf(_activeUnit!.GetValue());
+            if (job.Kind == EUnitJob.None || job.Objective == null) return 0f;
+            (List<Position> route, List<ITerrain> terrain, float baseRadius) =
+                RouteToObjective(now, job.Objective.Position);
+            float gapNow = Math.Max(0f, RouteMetrics.Length(route) - JobPlan.OnMarkerInches);
+            float gapEnd = Distance(now, end) <= 0.0001f ? gapNow
+                : Math.Max(0f, RouteMetrics.RemainingFrom(route, end, terrain, baseRadius) - JobPlan.OnMarkerInches);
+            return JobPlan.Progress(gapNow, gapEnd, Math.Max(1f, BudgetsOf(_activeUnit!).Rush));
         }
 
         /// <summary>
@@ -1561,7 +1601,7 @@ namespace FDG.Ai.Tactician
         /// </summary>
         public readonly record struct ScoreTerms(float Offense, float Retaliation, float ProjectedThreat,
             float FiringPosition, float Cover, float Objective, float ObjectiveApproach, float Approach,
-            float Screen, float LaneBlock, float Dangerous, float ReachableBonus);
+            float Screen, float LaneBlock, float Dangerous, float ReachableBonus, float Job = 0f, float Focus = 0f);
 
         /// <summary>The terms of the most recent <see cref="Score"/> call on this planner (#474).</summary>
         public ScoreTerms LastScoreTerms { get; private set; }
@@ -1690,7 +1730,8 @@ namespace FDG.Ai.Tactician
         // #359: how much unactivated-friendly advance lane this endpoint sits on (LaneGeometry).
         private float LaneBlockValue(Position end)
         {
-            _advanceLanes ??= LaneGeometry.Build(_tableState, _evaluator, _activeUnit!.GetValue());
+            _advanceLanes ??= LaneGeometry.Build(_tableState, _evaluator, _activeUnit!.GetValue(),
+                Plan is { JobLanes: true } ? Jobs : null);
             return LaneGeometry.BlockValue(_advanceLanes, end);
         }
 

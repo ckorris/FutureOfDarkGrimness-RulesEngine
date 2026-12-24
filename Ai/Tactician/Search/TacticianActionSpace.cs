@@ -297,7 +297,7 @@ namespace FDG.Ai.Tactician.Search
                 System.Threading.Interlocked.CompareExchange(ref _rules, new TacticianRuleLookup(table), null);
             var evaluator = new RuleEvaluator(new ProbabilisticDiceRoller(), ruleResolver: _rules);
             bool seeThrough = progress.Settings.SeeThroughFriendlyUnits;
-            var planner = new TacticianPlanner(table, evaluator, decisionLog: null, seeThrough);
+            var planner = new TacticianPlanner(table, evaluator, decisionLog: null, seeThrough) { Plan = _options.Plan };
             var scratch = new Scratch
             {
                 Store = store,

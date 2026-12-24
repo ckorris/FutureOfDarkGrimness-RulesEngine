@@ -70,6 +70,12 @@ namespace FDG.Ai.Tactician.Search
         /// </summary>
         public NetGuidance? Net { get; init; }
 
+        /// <summary>
+        /// #191 plan layer: unit jobs in the scratch planner's priors (and its candidate ranking); null = off.
+        /// Set per search by <see cref="UctSearch"/> from <see cref="UctOptions.Plan"/>.
+        /// </summary>
+        public PlanOptions? Plan { get; init; }
+
         /// <summary>Children a node (or a unit branch) may have after <paramref name="visits"/> visits; never below 1.</summary>
         public int AllowedChildren(int visits) =>
             Math.Max(1, (int)MathF.Ceiling(WideningC * MathF.Pow(Math.Max(visits, 0), WideningAlpha)));

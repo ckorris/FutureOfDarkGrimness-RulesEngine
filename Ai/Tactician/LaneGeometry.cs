@@ -35,8 +35,12 @@ namespace FDG.Ai.Tactician
         /// now. Empty when no enemy is fielded (no axis to advance along). Endpoint-independent -
         /// build once per activation and query per candidate.
         /// </summary>
+        /// <param name="jobs">#191 plan layer: when given, a friendly with a marker job owns a lane toward
+        /// THAT marker (its real goal - the v1 coarseness above), a holder owns none (it is not going
+        /// anywhere), and a friendly that has already activated keeps a half-weight lane for its next
+        /// move. A friendly without a job keeps the enemy-mass lane. Null = the lanes as they shipped.</param>
         public static List<AdvanceLane> Build(ITableState tableState, RuleEvaluator evaluator,
-            UnitData self)
+            UnitData self, JobPlan? jobs = null)
         {
             var lanes = new List<AdvanceLane>();
 
@@ -53,10 +57,18 @@ namespace FDG.Ai.Tactician
             foreach (UnitData friend in AliveFieldedUnits(tableState, self, allied: true))
             {
                 if (ReferenceEquals(friend, self)) continue;
-                if (friend.Tokens.HasToken(TokenType.ActivatedThisRound)) continue;
+                bool activated = friend.Tokens.HasToken(TokenType.ActivatedThisRound);
+                if (activated && jobs == null) continue;
 
                 Position at = Centroid(friend);
-                float dx = enemyMass.x - at.x, dz = enemyMass.z - at.z;
+                Position toward = enemyMass;
+                if (jobs != null)
+                {
+                    UnitJob job = jobs.JobOf(friend);
+                    if (job.Kind == EUnitJob.Hold) continue;
+                    if (job.Kind == EUnitJob.Take) toward = job.Objective!.Position;
+                }
+                float dx = toward.x - at.x, dz = toward.z - at.z;
                 float length = MathF.Sqrt(dx * dx + dz * dz);
                 if (length < 0.001f) continue;
                 float rush = TacticalAnalysis.RushDistance(friend, evaluator,
@@ -65,7 +77,7 @@ namespace FDG.Ai.Tactician
 
                 lanes.Add(new AdvanceLane(at,
                     new Position(at.x + dx / length * rush, at.z + dz / length * rush),
-                    TacticalAnalysis.UnitValue(friend) / 100f));
+                    TacticalAnalysis.UnitValue(friend) / 100f * (activated ? 0.5f : 1f)));
             }
             return lanes;
         }

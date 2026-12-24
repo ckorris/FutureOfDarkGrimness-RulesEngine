@@ -87,6 +87,38 @@ namespace FDG.Tests
             Assert.That(CohesiveFormation.IsCohesive(models), Is.True);
         }
 
+        // #489: the pairing cleanup swapped a joined hero's big base into a trooper's cell, so every
+        // move the planner built overlapped the unit's own models and the unit stood still all game.
+        // Positions are the Saurian Warriors of Scenarios/489-ai-boxed-in-round2.fdgsave.
+        [Test]
+        public void BuildCandidate_MixedBaseSizes_DoesNotStackTheUnitOnItself()
+        {
+            (float x, float z, float r)[] layout =
+            {
+                (64.11f, 43.05f, 0.63f), (63.98f, 44.96f, 0.63f), (65.47f, 43.05f, 0.63f),
+                (67.38f, 43.05f, 1.18f), (65.34f, 44.96f, 0.63f), (65.34f, 46.32f, 0.63f),
+                (66.70f, 44.96f, 0.63f), (66.70f, 46.32f, 0.63f), (68.06f, 44.96f, 0.63f),
+                (68.06f, 46.32f, 0.63f),
+            };
+            var models = new List<DataBinding<ModelData>>();
+            foreach (var (x, z, r) in layout)
+            {
+                var model = new ModelData(baseRadiusInches: r, weapons: new List<Weapon>(),
+                    initialPosition: new Position(x, z), gameDataStore: _store);
+                models.Add(_store.GetDataBinding<ModelData>(_store.Create(model)));
+            }
+            DataBinding<UnitData> unit = MakeUnit(models);
+            (float cx, float cz) = Centroid(models);
+
+            List<ModelMoveEntry> move = MovementPlanner.BuildCandidate(unit, models,
+                cx, cz, ndx: -1f, ndz: 0f, step: 6f, maxDistanceInches: 6f);
+
+            bool valid = MovementUtilities.ValidatePaths(move, maxDistanceInches: 6f, out var errors);
+            Assert.That(valid, Is.True, "Errors: " + string.Join(", ",
+                errors.Select(e => MovementUtilities.ErrorReasonToString(e.ErrorReasonType))));
+            Assert.That(NetCentroidMove(move, cx, cz), Is.GreaterThan(3f));
+        }
+
         [Test]
         public void BuildPathCandidate_BigUnit_AdvancesMostOfItsBudget()
         {

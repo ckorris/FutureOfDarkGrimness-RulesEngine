@@ -1224,6 +1224,15 @@ namespace FDG.Ai.Tactician
             if (packed.Count <= 1) return packed;
             Position[] starts = packed.Select(e => e.Model.GetValue().Position).ToArray();
             Position[] slots = packed.Select(e => e.Positions[^1]).ToArray();
+            // #489: PackGrid sizes each cell for the model it placed there, so two slots are only
+            // interchangeable between models with the same footprint. Swapping a joined hero's big base
+            // into a trooper's cell overlapped its neighbours, every step of the ladder failed with
+            // EndedOnOwnUnitModel, and the unit could not move at all.
+            (float x, float z)[] extents = packed.Select(e =>
+            {
+                ModelData m = e.Model.GetValue();
+                return BaseShapeGeometry.FootprintHalfExtents(m.BaseShape, m.Facing);
+            }).ToArray();
 
             const float eps = 1e-4f;
             bool improved = true;
@@ -1234,6 +1243,8 @@ namespace FDG.Ai.Tactician
                 {
                     for (int j = i + 1; j < slots.Length; j++)
                     {
+                        if (MathF.Abs(extents[i].x - extents[j].x) > 1e-3f
+                            || MathF.Abs(extents[i].z - extents[j].z) > 1e-3f) continue;
                         float di = Dist(starts[i], slots[i]), dj = Dist(starts[j], slots[j]);
                         float si = Dist(starts[i], slots[j]), sj = Dist(starts[j], slots[i]);
                         float keptMax = Math.Max(di, dj), swappedMax = Math.Max(si, sj);

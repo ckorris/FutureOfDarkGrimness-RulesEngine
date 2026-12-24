@@ -73,7 +73,8 @@ namespace FDG.Ai.Tactician
 
         public static List<MacroAction> Enumerate(RuleEvaluator evaluator, ITableState tableState,
             DataBinding<UnitData> unit, int candidateBudget = DefaultCandidateBudget,
-            bool seeThroughFriendlyUnits = false, Func<MacroAction, float>? rank = null)
+            bool seeThroughFriendlyUnits = false, Func<MacroAction, float>? rank = null,
+            bool routeAroundUnits = false)
         {
             var __probe = global::FDG.Ai.Tactician.Search.SearchTiming.Start();
             try
@@ -128,7 +129,8 @@ namespace FDG.Ai.Tactician
             // #191 search perf pass 3: one scene (terrain, enemy and friendly footprints with their hulls
             // and zones) for every plan of this enumeration - the board is frozen while it runs.
             var scene = new MovementPlanner.PlanningScene(terrain, enemyFootprints,
-                MovementPlanner.LiveFriendlyFootprints(tableState, self.PlayerID, self.ID));
+                MovementPlanner.LiveFriendlyFootprints(tableState, self.PlayerID, self.ID))
+                { RouteAroundUnits = routeAroundUnits };
             float leadRadius = living.Max(mb => mb.GetValue().BaseRadiusInches);
             // #361: terrain clearance is the CIRCUMSCRIBED radius (see TerrainClearanceRadius);
             // leadRadius (inscribed) stays for base-contact arithmetic, where the refine loop's

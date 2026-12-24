@@ -562,7 +562,8 @@ namespace FDG.Ai.Tactician
                 for (int probe = waypoints.Count - 1; probe > anchor + 1; probe--)
                 {
                     if (SegmentClear(terrain, waypoints[anchor], waypoints[probe], baseRadiusInches)
-                        && (grid == null || ShortcutKeepsCost(grid, waypoints, anchor, probe)))
+                        && (grid == null || ShortcutKeepsCost(grid, waypoints, anchor, probe))
+                        && ClearOfAmbientObstacles(waypoints[anchor], waypoints[probe]))
                     {
                         farthest = probe;
                         break;
@@ -639,6 +640,184 @@ namespace FDG.Ai.Tactician
             var end = new Float2(to.x, to.z);
             return !terrain.Any(t => t.TerrainType.HasFlag(ETerrainType.Impassible)
                 && t.Shape.DoesPathIntersectZone(start, end, baseRadiusInches));
+        }
+
+        // --- #191 Phase D (2026-12-24): routing around UNITS ------------------------------------------
+
+        /// <summary>A unit base the route must go around: its centre and the radius to keep the route's
+        /// centre line outside (the base's own radius plus the mover's clearance).</summary>
+        public readonly record struct RouteObstacle(float X, float Z, float Radius);
+
+        /// <summary>How far out to look for a stand-in when the goal sits inside an obstacle's zone (an
+        /// enemy standing on the marker): wider than the terrain retarget, because a unit's zone is.</summary>
+        private const int UnitGoalRetargetMaxCellRadius = 8;
+
+        /// <summary>
+        /// <see cref="FindPath"/> with unit bases as extra obstacles: an A* over the terrain grid plus a
+        /// per-call overlay of the cells inside any obstacle's radius. Not memoized - the overlay is the
+        /// position's, not the table's, so callers ask only when a unit actually sits in the lane. The
+        /// start cell and its ring are never blocked by the overlay (a unit standing beside an enemy must
+        /// be able to leave). When the goal is inside a zone the route ends at the nearest open cell
+        /// instead; null when there is none or no route. <paramref name="ignoreTerrain"/> for a unit
+        /// that flies over terrain but still may not cross enemy bases.
+        /// </summary>
+        public static List<Position>? FindPathAroundUnits(TerrainGrid grid, IReadOnlyList<ITerrain> terrain,
+            Position start, Position goal, float baseRadiusInches, IReadOnlyList<RouteObstacle> obstacles,
+            bool ignoreTerrain = false)
+        {
+            var __probe = global::FDG.Ai.Tactician.Search.SearchTiming.Start();
+            try
+            {
+            int cols = grid.Cols, rows = grid.Rows;
+            var overlay = new bool[cols * rows];
+            (int startCol, int startRow) = grid.ToCell(start);
+            foreach (RouteObstacle obstacle in obstacles)
+            {
+                int minCol = Math.Max(0, (int)((obstacle.X - obstacle.Radius) / TerrainGrid.CellSizeInches));
+                int maxCol = Math.Min(cols - 1, (int)((obstacle.X + obstacle.Radius) / TerrainGrid.CellSizeInches));
+                int minRow = Math.Max(0, (int)((obstacle.Z - obstacle.Radius) / TerrainGrid.CellSizeInches));
+                int maxRow = Math.Min(rows - 1, (int)((obstacle.Z + obstacle.Radius) / TerrainGrid.CellSizeInches));
+                float radiusSq = obstacle.Radius * obstacle.Radius;
+                for (int row = minRow; row <= maxRow; row++)
+                {
+                    for (int col = minCol; col <= maxCol; col++)
+                    {
+                        if (Math.Abs(col - startCol) <= 1 && Math.Abs(row - startRow) <= 1) continue;
+                        float dx = (col + 0.5f) * TerrainGrid.CellSizeInches - obstacle.X;
+                        float dz = (row + 0.5f) * TerrainGrid.CellSizeInches - obstacle.Z;
+                        if (dx * dx + dz * dz < radiusSq) overlay[row * cols + col] = true;
+                    }
+                }
+            }
+
+            bool Blocked(int col, int row) =>
+                overlay[row * cols + col] || (!ignoreTerrain && grid.IsBlocked(col, row));
+            bool Difficult(int col, int row) => !ignoreTerrain && grid.IsDifficult(col, row);
+
+            (int goalCol, int goalRow) = grid.ToCell(goal);
+            bool retargeted = Blocked(goalCol, goalRow);
+            if (retargeted)
+            {
+                int bestCol = -1, bestRow = -1;
+                float bestDistanceSq = float.PositiveInfinity;
+                for (int radius = 1; radius <= UnitGoalRetargetMaxCellRadius && bestCol < 0; radius++)
+                {
+                    for (int row = goalRow - radius; row <= goalRow + radius; row++)
+                    {
+                        for (int col = goalCol - radius; col <= goalCol + radius; col++)
+                        {
+                            if (Math.Abs(row - goalRow) != radius && Math.Abs(col - goalCol) != radius) continue;
+                            if (col < 0 || col >= cols || row < 0 || row >= rows || Blocked(col, row)) continue;
+                            float distanceSq = DistanceSq(grid.CellCenter(col, row), goal);
+                            if (distanceSq >= bestDistanceSq) continue;
+                            bestDistanceSq = distanceSq;
+                            bestCol = col;
+                            bestRow = row;
+                        }
+                    }
+                }
+                if (bestCol < 0) return null;
+                goalCol = bestCol;
+                goalRow = bestRow;
+            }
+
+            int cells = cols * rows;
+            var cameFrom = new int[cells];
+            var costSoFar = new float[cells];
+            Array.Fill(cameFrom, -1);
+            Array.Fill(costSoFar, float.PositiveInfinity);
+            int startIndex = startRow * cols + startCol;
+            int goalIndex = goalRow * cols + goalCol;
+            costSoFar[startIndex] = 0f;
+            var open = new PriorityQueue<int, float>();
+            open.Enqueue(startIndex, Octile(startCol, startRow, goalCol, goalRow));
+            while (open.TryDequeue(out int current, out _))
+            {
+                if (current == goalIndex) break;
+                int col = current % cols;
+                int row = current / cols;
+                foreach ((int dCol, int dRow, float stepCost) in Steps)
+                {
+                    int nextCol = col + dCol;
+                    int nextRow = row + dRow;
+                    if (nextCol < 0 || nextCol >= cols || nextRow < 0 || nextRow >= rows) continue;
+                    if (Blocked(nextCol, nextRow)) continue;
+                    if (dCol != 0 && dRow != 0 && (Blocked(col + dCol, row) || Blocked(col, row + dRow))) continue;
+                    float newCost = costSoFar[current]
+                        + stepCost * (Difficult(nextCol, nextRow) ? DifficultCostMultiplier : 1f);
+                    int next = nextRow * cols + nextCol;
+                    if (newCost >= costSoFar[next]) continue;
+                    costSoFar[next] = newCost;
+                    cameFrom[next] = current;
+                    open.Enqueue(next, newCost + Octile(nextCol, nextRow, goalCol, goalRow));
+                }
+            }
+            if (cameFrom[goalIndex] < 0 && goalIndex != startIndex) return null;
+
+            var waypoints = new List<Position>();
+            for (int index = goalIndex; index >= 0; index = cameFrom[index])
+            {
+                waypoints.Add(index == startIndex ? start : grid.CellCenter(index % cols, index / cols));
+                if (index == startIndex) break;
+            }
+            waypoints.Reverse();
+            if (!retargeted) waypoints[^1] = goal;
+            if (waypoints.Count == 1) waypoints.Add(retargeted ? grid.CellCenter(goalCol, goalRow) : goal);
+
+            // String-pull: keep a waypoint only when the hop past it is not clear of terrain, mud and zones.
+            bool Clear(Position from, Position to)
+            {
+                if (!ignoreTerrain && (!SegmentClear(terrain, from, to, baseRadiusInches)
+                    || CrossesDifficult(grid, from, to))) return false;
+                foreach (RouteObstacle obstacle in obstacles)
+                    if (PointSegmentDistance(obstacle.X, obstacle.Z, from, to) < obstacle.Radius) return false;
+                return true;
+            }
+            var pulled = new List<Position> { waypoints[0] };
+            int anchor = 0;
+            while (anchor < waypoints.Count - 1)
+            {
+                int next = anchor + 1;
+                for (int probe = waypoints.Count - 1; probe > anchor + 1; probe--)
+                {
+                    if (!Clear(waypoints[anchor], waypoints[probe])) continue;
+                    next = probe;
+                    break;
+                }
+                pulled.Add(waypoints[next]);
+                anchor = next;
+            }
+            return pulled;
+            }
+            finally { global::FDG.Ai.Tactician.Search.SearchTiming.Stop(global::FDG.Ai.Tactician.Search.SearchTiming.Stage.Pathfind, __probe); }
+        }
+
+        /// <summary>
+        /// The unit bases the CURRENT plan was routed around (<see cref="FindPathAroundUnits"/>), on this
+        /// thread, while its candidates are being built: <see cref="StringPull"/> must not straighten a
+        /// model's legs back through a base the route just went around (it tests terrain only, and
+        /// nothing impassible forces the bend). Null outside such a plan - every other pull is unchanged.
+        /// </summary>
+        [ThreadStatic] internal static IReadOnlyList<RouteObstacle>? AmbientObstacles;
+
+        private static bool ClearOfAmbientObstacles(Position from, Position to)
+        {
+            IReadOnlyList<RouteObstacle>? obstacles = AmbientObstacles;
+            if (obstacles == null) return true;
+            foreach (RouteObstacle obstacle in obstacles)
+                if (PointSegmentDistance(obstacle.X, obstacle.Z, from, to) < obstacle.Radius) return false;
+            return true;
+        }
+
+        /// <summary>Distance from a point to a segment, in the table plane.</summary>
+        public static float PointSegmentDistance(float px, float pz, Position from, Position to)
+        {
+            float dx = to.x - from.x, dz = to.z - from.z;
+            float lengthSq = dx * dx + dz * dz;
+            float t = lengthSq <= 1e-9f ? 0f
+                : Math.Clamp(((px - from.x) * dx + (pz - from.z) * dz) / lengthSq, 0f, 1f);
+            float cx = from.x + dx * t - px, cz = from.z + dz * t - pz;
+            return MathF.Sqrt(cx * cx + cz * cz);
         }
     }
 }

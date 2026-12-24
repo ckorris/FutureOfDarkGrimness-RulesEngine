@@ -182,7 +182,7 @@ namespace FDG.Ai.Tactician.Search
             var ranked = new Dictionary<MacroAction, float>(ReferenceEqualityComparer.Instance);
             List<MacroAction> candidates = MacroActionGenerator.Enumerate(scratch.Evaluator, scratch.Table,
                 binding, _options.CandidateBudget, scratch.SeeThroughFriendlyUnits,
-                rank: c => ranked[c] = scratch.Planner.Score(c));
+                rank: c => ranked[c] = scratch.Planner.Score(c), routeAroundUnits: _options.RouteAroundUnits);
             SearchTiming.Stop(SearchTiming.Stage.Candidates, candidatesTiming);
             List<string> offered = OfferableActions(self, scratch.Evaluator);
 

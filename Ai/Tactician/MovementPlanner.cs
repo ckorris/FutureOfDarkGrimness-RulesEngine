@@ -942,8 +942,17 @@ namespace FDG.Ai.Tactician
             (List<Position> path, TerrainGrid? routeGrid, float budget, float baseRadius) = RouteToward(
                 living, tableState, terrain, goal, moveBudgetInches, ignoresDifficultTerrain,
                 ignoresImpassibleTerrain, sharedGrid);
+            IReadOnlyList<GridPathfinder.RouteObstacle>? routedAround =
+                scene is { RouteAroundUnits: true } && !canMoveThroughEnemies
+                    ? RouteAroundEnemies(ref path, ref routeGrid, ref budget, living, terrain, enemies, goal,
+                        moveBudgetInches, baseRadius, ignoresDifficultTerrain, ignoresImpassibleTerrain)
+                    : null;
 
-            List<ModelMoveEntry> move = ValidateWithBackoff(
+            GridPathfinder.AmbientObstacles = routedAround;
+            List<ModelMoveEntry> move;
+            try
+            {
+            move = ValidateWithBackoff(
                 arc => BuildPathCandidate(unit, living, path, arc, terrain, baseRadius,
                     maxDistanceInches, formation, lineAxis, routeGrid: routeGrid),
                 budget, unit, living, budgetFor, enemies,
@@ -956,6 +965,8 @@ namespace FDG.Ai.Tactician
                 // snake instead of halving to a crawl (the walled Battle Brothers pocket).
                 arc => BuildSnakeCandidate(unit, living, path, arc, terrain, baseRadius,
                     maxDistanceInches, routeGrid));
+            }
+            finally { GridPathfinder.AmbientObstacles = null; }
             return (move, path);
         }
             finally { global::FDG.Ai.Tactician.Search.SearchTiming.Stop(global::FDG.Ai.Tactician.Search.SearchTiming.Stage.PlanMove, __probe); }
@@ -1022,6 +1033,81 @@ namespace FDG.Ai.Tactician
             finally { global::FDG.Ai.Tactician.Search.SearchTiming.Stop(global::FDG.Ai.Tactician.Search.SearchTiming.Stage.PlanRoute, __probe); }
         }
 
+        /// <summary>Slack kept between the formation's edge and an enemy base along a re-routed path:
+        /// covers the 1" grid's quantization so the swept bases validate.</summary>
+        public const float UnitRouteMarginInches = 0.5f;
+        /// <summary>Cap on the formation half-width used to inflate enemy bases: a wide block is planned
+        /// as if this narrow, and the ladder (snake, halving) handles what still clips.</summary>
+        public const float UnitRouteMaxFormationRadiusInches = 3.5f;
+
+        /// <summary>
+        /// #191 Phase D (2026-12-24): the terrain route ignores units, so an enemy standing in the lane
+        /// failed validation and the ladder halved the move toward nothing (16in to 1in in the traced
+        /// case). When an enemy base lies within the formation's sweep of the part of the route this move
+        /// would walk, plan the route again with enemy bases as obstacles and use it if one exists.
+        /// A clear lane costs one distance test per enemy model and changes nothing.
+        /// </summary>
+        private static IReadOnlyList<GridPathfinder.RouteObstacle>? RouteAroundEnemies(ref List<Position> path, ref TerrainGrid? routeGrid,
+            ref float budget, List<DataBinding<ModelData>> living, List<ITerrain> terrain,
+            List<EnemyModelFootprint> enemies, Position goal, float moveBudgetInches, float baseRadius,
+            bool ignoresDifficultTerrain, bool ignoresImpassibleTerrain)
+        {
+            if (enemies.Count == 0 || living.Count == 0 || path.Count < 2) return null;
+            Position start = path[0];
+            float formationRadius = baseRadius;
+            foreach (DataBinding<ModelData> binding in living)
+            {
+                ModelData model = binding.GetValue();
+                float reach = Dist(model.Position, start) + model.BaseShape.CircumscribedRadiusInches;
+                if (reach > formationRadius) formationRadius = reach;
+            }
+            formationRadius = Math.Min(formationRadius, Math.Max(baseRadius, UnitRouteMaxFormationRadiusInches));
+            float clearance = formationRadius + UnitRouteMarginInches;
+
+            // Is any enemy base inside the sweep of the walked part of the route?
+            bool blocked = false;
+            float walked = 0f;
+            for (int i = 1; i < path.Count && !blocked && walked < budget; i++)
+            {
+                Position from = path[i - 1], to = path[i];
+                float leg = Dist(from, to);
+                if (walked + leg > budget && leg > 1e-4f)
+                {
+                    float t = (budget - walked) / leg;
+                    to = new Position(from.x + (to.x - from.x) * t, from.z + (to.z - from.z) * t);
+                }
+                foreach (EnemyModelFootprint enemy in enemies)
+                {
+                    if (enemy.Uncontactable) continue;
+                    if (GridPathfinder.PointSegmentDistance(enemy.Center.x, enemy.Center.z, from, to)
+                        >= enemy.BaseShape.CircumscribedRadiusInches + clearance) continue;
+                    blocked = true;
+                    break;
+                }
+                walked += leg;
+            }
+            if (!blocked) return null;
+
+            var obstacles = new List<GridPathfinder.RouteObstacle>(enemies.Count);
+            foreach (EnemyModelFootprint enemy in enemies)
+                if (!enemy.Uncontactable)
+                    obstacles.Add(new GridPathfinder.RouteObstacle(enemy.Center.x, enemy.Center.z,
+                        enemy.BaseShape.CircumscribedRadiusInches + clearance));
+            TerrainGrid grid = routeGrid ?? TerrainGridCache.Get(terrain, baseRadius, ignoresDifficultTerrain);
+            List<Position>? around = GridPathfinder.FindPathAroundUnits(grid, terrain, start, goal, baseRadius,
+                obstacles, ignoreTerrain: ignoresImpassibleTerrain);
+            if (around == null || around.Count < 2) return null;
+            global::FDG.Ai.Tactician.Search.SearchTiming.Note("plan: routed around units");
+
+            path = around;
+            if (!ignoresImpassibleTerrain) routeGrid = grid;
+            budget = moveBudgetInches;
+            (_, _, bool crossesDifficult) = GridPathfinder.AdvanceAlongPath(path, budget, terrain, baseRadius);
+            if (crossesDifficult && !ignoresDifficultTerrain)
+                budget = Math.Min(budget, GameWideConstants.DIFFICULT_TERRAIN_MOVE_CAP_INCHES - 0.001f);
+            return obstacles;
+        }
+
         /// <summary>Edge gap between the ranks of a sliver file: the 1" cohesion limit less slack for
         /// the anchor back-off's overshoot and float noise (#191 step 10 P4).</summary>
         public const float SliverRankGapInches = 0.9f;
@@ -1053,6 +1139,11 @@ namespace FDG.Ai.Tactician
             (List<Position> path, TerrainGrid? routeGrid, float budget, float baseRadius) = RouteToward(
                 living, tableState, terrain, goal, moveBudgetInches, ignoresDifficultTerrain,
                 ignoresImpassibleTerrain, sharedGrid);
+            IReadOnlyList<GridPathfinder.RouteObstacle>? routedAround =
+                scene is { RouteAroundUnits: true } && !canMoveThroughEnemies
+                    ? RouteAroundEnemies(ref path, ref routeGrid, ref budget, living, terrain, enemies, goal,
+                        moveBudgetInches, baseRadius, ignoresDifficultTerrain, ignoresImpassibleTerrain)
+                    : null;
             // Rank spacing is center-to-center along the file: the model's own base plus the gap. The
             // file's models share one clearance radius here (TerrainClearanceRadius is the unit's max).
             float rankSpacing = 2f * baseRadius + SliverRankGapInches;
@@ -1061,11 +1152,17 @@ namespace FDG.Ai.Tactician
             // collapses, fails cohesion, and the ladder halves the head short of the marker).
             float headArc = Math.Min(budget, RouteMetrics.Length(path));
 
-            List<ModelMoveEntry> move = ValidateWithBackoff(
+            GridPathfinder.AmbientObstacles = routedAround;
+            List<ModelMoveEntry> move;
+            try
+            {
+            move = ValidateWithBackoff(
                 arc => BuildSnakeCandidate(unit, living, path, arc, terrain, baseRadius,
                     maxDistanceInches, routeGrid, rankSpacing, SliverRankBackoffStepInches),
                 headArc, unit, living, budgetFor, enemies,
                 canMoveThroughEnemies, ignoresDifficultTerrain, ignoresImpassibleTerrain, terrain, friendlies);
+            }
+            finally { GridPathfinder.AmbientObstacles = null; }
             return (move, path);
         }
 
@@ -1165,6 +1262,10 @@ namespace FDG.Ai.Tactician
             public List<ITerrain> Terrain { get; }
             public List<EnemyModelFootprint> Enemies { get; }
             public List<EnemyModelFootprint> Friendlies { get; }
+
+            /// <summary>#191 Phase D: re-route a move around enemy units when one sits in its lane
+            /// (<see cref="RouteAroundEnemies"/>). Off = the shipped terrain-only routes.</summary>
+            public bool RouteAroundUnits { get; init; }
 
             public PlanningScene(List<ITerrain> terrain, List<EnemyModelFootprint> enemies,
                 List<EnemyModelFootprint> friendlies)

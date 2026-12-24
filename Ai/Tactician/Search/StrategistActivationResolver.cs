@@ -135,7 +135,7 @@ namespace FDG.Ai.Tactician.Search
                 // Measurement only (PlainCases): narrate last-round decisions that had an open marker in reach.
                 if (_log != null && unit != null
                     && PlainCases.AuditLastRound(_tableState, _planner.Evaluator, unit, player,
-                        macro) is { } audit)
+                        macro, _options.RouteAroundUnits) is { } audit)
                 {
                     _log(audit);
                 }

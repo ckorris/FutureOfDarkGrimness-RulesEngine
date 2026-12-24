@@ -65,6 +65,44 @@ namespace FDG.Tests
             Assert.That(open.Select(p => p.Objective.Position.z), Is.EquivalentTo(new[] { 20f }));
         }
 
+        // The planner's routes were terrain-only: an enemy in the lane failed validation and the ladder
+        // halved the move. With RouteAroundUnits the candidate goes around and arrives.
+        [Test]
+        public void AnEnemyInTheLane_StallsTheRush_UnlessTheRouteGoesAroundUnits()
+        {
+            DataBinding<UnitData> walker = MakeUnit(_us, 1, 10f, 10f);
+            MakeUnit(_them, 4, 9.5f, 15f); // a 2x2 block squarely between the walker and the marker
+            ObjectiveData marker = Marker(10f, 21f);
+
+            MacroAction Rush(bool around) => MacroActionGenerator.Enumerate(_evaluator, _tableState, walker,
+                    candidateBudget: 1000, routeAroundUnits: around)
+                .First(c => c.Intent == EMacroIntent.RushObjective && ReferenceEquals(c.TargetObjective, marker));
+
+            MacroAction shipped = Rush(around: false);
+            MacroAction routed = Rush(around: true);
+
+            Assert.That(TacticalAnalysis.MinEndBaseEdgeDistanceToPoint(shipped.Move, marker.Position),
+                Is.GreaterThan(TacticalAnalysis.ObjectiveSeizureRadiusInches), "terrain-only route stalls behind the block");
+            Assert.That(TacticalAnalysis.MinEndBaseEdgeDistanceToPoint(routed.Move, marker.Position),
+                Is.LessThanOrEqualTo(TacticalAnalysis.ObjectiveSeizureRadiusInches), "the detour arrives");
+            Assert.That(routed.Feasibility, Is.EqualTo(EFeasibility.Reachable));
+        }
+
+        [Test]
+        public void AClearLane_IsTheSameMove_WithOrWithoutRoutingAroundUnits()
+        {
+            DataBinding<UnitData> walker = MakeUnit(_us, 3, 10f, 10f);
+            MakeUnit(_them, 3, 40f, 30f);
+            Marker(10f, 21f);
+
+            List<MacroAction> shipped = MacroActionGenerator.Enumerate(_evaluator, _tableState, walker, candidateBudget: 1000);
+            List<MacroAction> routed = MacroActionGenerator.Enumerate(_evaluator, _tableState, walker,
+                candidateBudget: 1000, routeAroundUnits: true);
+
+            Assert.That(routed.Select(c => (c.Rationale, c.ProjectedCentroid.x, c.ProjectedCentroid.z)),
+                Is.EqualTo(shipped.Select(c => (c.Rationale, c.ProjectedCentroid.x, c.ProjectedCentroid.z))));
+        }
+
         private void SetRound(int round)
         {
             var progress = new GameProgressData(EResumeStage.MainPhase, round,

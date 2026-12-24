@@ -185,7 +185,7 @@ namespace FDG.Ai.Tactician.Search
                 SearchOptions treeOptions = options.Tree with
                 {
                     WorkerSeed = workerSeed, Cancellation = deadline.Token, RootNoise = options.RootNoise,
-                    Net = policy, Plan = options.Plan,
+                    Net = policy, Plan = options.Plan, RouteAroundUnits = options.RouteAroundUnits,
                 };
                 return Task.FromResult(SearchTree.FromRoot(boundary, treeOptions,
                     new TacticianActionSpace(treeOptions), evaluator));
@@ -523,6 +523,9 @@ namespace FDG.Ai.Tactician.Search
         /// leaf (<see cref="JobProgressEvaluator"/>). Null = off; a lab bench sets it (<c>bench --plan ...</c>).
         /// </summary>
         public PlanOptions? Plan { get; init; }
+
+        /// <summary>#191 Phase D: move candidates re-route around enemy units standing in their lane. Off = shipped.</summary>
+        public bool RouteAroundUnits { get; init; }
 
         public int BudgetMsFor(int rootUnits) =>
             Math.Clamp(BaseBudgetMs + BudgetMsPerRootUnit * Math.Max(0, rootUnits), BaseBudgetMs, MaxBudgetMs);

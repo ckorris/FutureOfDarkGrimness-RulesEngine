@@ -47,7 +47,7 @@ namespace FDG.Ai.Tactician
         /// (<c>enemyLeft=0</c> is the plain case: nobody can answer the move).
         /// </summary>
         public static string? AuditLastRound(ITableState state, RuleEvaluator evaluator, DataBinding<UnitData> binding,
-            PlayerID player, MacroAction? chosen)
+            PlayerID player, MacroAction? chosen, bool routeAroundUnits = false)
         {
             UnitData unit = binding.GetValue();
             List<ObjectiveProjection> open = LastRoundOpenMarkers(state, evaluator, unit, player);
@@ -55,7 +55,8 @@ namespace FDG.Ai.Tactician
             bool Takes(MacroAction? action) => action?.Move != null && open.Any(projection =>
                 TacticalAnalysis.MinEndBaseEdgeDistanceToPoint(action.Move, projection.Objective.Position)
                 <= TacticalAnalysis.ObjectiveSeizureRadiusInches);
-            bool offered = MacroActionGenerator.Enumerate(evaluator, state, binding).Any(Takes);
+            bool offered = MacroActionGenerator.Enumerate(evaluator, state, binding,
+                routeAroundUnits: routeAroundUnits).Any(Takes);
             // "yes" = standing on a marker projected ours that we do not own yet (leaving gives it up);
             // "sticky" = standing on one we already own (it stays ours unless an enemy walks on).
             string onOwn = "no";

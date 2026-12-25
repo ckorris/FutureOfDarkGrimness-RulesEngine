@@ -119,6 +119,57 @@ namespace FDG.Tests
             Assert.That(NetCentroidMove(move, cx, cz), Is.GreaterThan(3f));
         }
 
+        // #489: the line and the single file were spaced for the unit's largest base, leaving the
+        // troopers of a hero-joined unit more than 1" apart, so those formations never validated.
+        [Test]
+        public void PackLine_MixedBaseSizes_IsCohesiveAndClear()
+        {
+            List<DataBinding<ModelData>> models = MakeMixedModels();
+
+            List<ModelMoveEntry> move = MovementPlanner.PackLine(models, 60f, 40f, 1f, 0f);
+
+            bool valid = MovementUtilities.ValidatePaths(move, maxDistanceInches: 200f, out var errors);
+            Assert.That(valid, Is.True, "Errors: " + string.Join(", ",
+                errors.Select(e => MovementUtilities.ErrorReasonToString(e.ErrorReasonType))));
+        }
+
+        [Test]
+        public void BuildSnakeCandidate_MixedBaseSizes_IsCohesiveAndClear()
+        {
+            List<DataBinding<ModelData>> models = MakeMixedModels();
+            DataBinding<UnitData> unit = MakeUnit(models);
+            (float cx, float cz) = Centroid(models);
+            var path = new List<Position> { new Position(cx, cz), new Position(cx - 30f, cz) };
+
+            List<ModelMoveEntry> move = MovementPlanner.BuildSnakeCandidate(unit, models, path,
+                arcLengthInches: 12f, terrain: new List<ITerrain>(), baseRadiusInches: 1.18f,
+                maxDistanceInches: 12f);
+
+            bool valid = MovementUtilities.ValidatePaths(move, maxDistanceInches: 12f, out var errors);
+            Assert.That(valid, Is.True, "Errors: " + string.Join(", ",
+                errors.Select(e => MovementUtilities.ErrorReasonToString(e.ErrorReasonType))));
+            Assert.That(NetCentroidMove(move, cx, cz), Is.GreaterThan(3f));
+        }
+
+        private List<DataBinding<ModelData>> MakeMixedModels()
+        {
+            (float x, float z, float r)[] layout =
+            {
+                (64.11f, 43.05f, 0.63f), (63.98f, 44.96f, 0.63f), (65.47f, 43.05f, 0.63f),
+                (67.38f, 43.05f, 1.18f), (65.34f, 44.96f, 0.63f), (65.34f, 46.32f, 0.63f),
+                (66.70f, 44.96f, 0.63f), (66.70f, 46.32f, 0.63f), (68.06f, 44.96f, 0.63f),
+                (68.06f, 46.32f, 0.63f),
+            };
+            var models = new List<DataBinding<ModelData>>();
+            foreach (var (x, z, r) in layout)
+            {
+                var model = new ModelData(baseRadiusInches: r, weapons: new List<Weapon>(),
+                    initialPosition: new Position(x, z), gameDataStore: _store);
+                models.Add(_store.GetDataBinding<ModelData>(_store.Create(model)));
+            }
+            return models;
+        }
+
         [Test]
         public void BuildPathCandidate_BigUnit_AdvancesMostOfItsBudget()
         {

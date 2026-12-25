@@ -636,7 +636,10 @@ namespace FDG.Ai.Tactician
                 List<ModelMoveEntry> candidate = BuildSnakeToSide(unit, living, order, path,
                     arcLengthInches, terrain, baseRadiusInches, maxDistanceInches, spacing, tightSpacing,
                     backoffStep, files, side, routeGrid);
-                if (files == 1 || !ClipsImpassible(candidate, terrain, baseRadiusInches)) return candidate;
+                // #489: a file hard against the table edge fanned its extra files off the board and never
+                // tried the other side - the edge is as closed as a wall.
+                if (files == 1 || (!ClipsImpassible(candidate, terrain, baseRadiusInches)
+                    && !EndsOffTable(candidate))) return candidate;
                 fallback ??= candidate;
             }
             return fallback ?? StayInPlace(unit);
@@ -653,10 +656,28 @@ namespace FDG.Ai.Tactician
         {
             float arc = arcLengthInches;
             int rankCount = (order.Count + files - 1) / files;
+
+            // #489: `spacing` is sized for the unit's LARGEST base. In a unit that mixes base sizes (a
+            // joined hero) that strings the troopers out past the 1" cohesion gap, so every snake and
+            // sliver failed coherency and the unit's single-file moves graded Blocked. Space each rank
+            // off the one ahead by the bases actually standing in the two ranks, keeping the same
+            // edge-to-edge gap. A uniform unit keeps `spacing` verbatim.
+            float edgeGap = spacing - 2f * baseRadiusInches;
+            var rankRadius = new float[rankCount];
+            for (int i = 0; i < order.Count; i++)
+                rankRadius[i / files] = Math.Max(rankRadius[i / files],
+                    order[i].GetValue().BaseShape.CircumscribedRadiusInches);
+            var rankSpacings = new float[rankCount];
+            for (int rank = 1; rank < rankCount; rank++)
+            {
+                bool uniform = MathF.Abs(rankRadius[rank] - baseRadiusInches) < 1e-4f
+                    && MathF.Abs(rankRadius[rank - 1] - baseRadiusInches) < 1e-4f;
+                rankSpacings[rank] = uniform ? spacing : rankRadius[rank - 1] + rankRadius[rank] + edgeGap;
+            }
             for (int attempt = 0; attempt < RepackCorrectionAttempts; attempt++)
             {
-                RankAnchor[] anchors =
-                    SnakeRankAnchors(path, arc, rankCount, spacing, backoffStep, terrain, baseRadiusInches);
+                RankAnchor[] anchors = SnakeRankAnchors(path, arc, rankCount, rankSpacings, backoffStep,
+                    terrain, baseRadiusInches);
                 var candidate = new List<ModelMoveEntry>(order.Count);
                 for (int i = 0; i < order.Count; i++)
                 {
@@ -705,7 +726,7 @@ namespace FDG.Ai.Tactician
         /// Where each rank of the snake stands, head first. Two #366 fixes over the original
         /// "arc - rank * spacing, floored at 0.05":
         ///
-        /// <para>Ranks are staggered by <paramref name="spacing"/> of REAL distance, not of arc length.
+        /// <para>Ranks are staggered by their spacing (<paramref name="rankSpacings"/>, per rank) of REAL distance, not of arc length.
         /// Around a bend the same arc separation is a much shorter straight-line gap, so pure arc
         /// staggering bunched consecutive ranks into each other at exactly the corners the snake exists to
         /// round; each rank now backs off along the route until it clears the rank ahead by a full base
@@ -718,7 +739,7 @@ namespace FDG.Ai.Tactician
         /// honest tail lets that gate see a net retreat for what it is.</para>
         /// </summary>
         private static RankAnchor[] SnakeRankAnchors(List<Position> path, float arc, int rankCount,
-            float spacing, float backoffStep, IReadOnlyList<ITerrain> terrain, float baseRadiusInches)
+            float[] rankSpacings, float backoffStep, IReadOnlyList<ITerrain> terrain, float baseRadiusInches)
         {
             // The first segment's forward direction - the axis the file extends back along once the
             // route runs out.
@@ -746,6 +767,7 @@ namespace FDG.Ai.Tactician
             float arcR = arc;
             for (int rank = 1; rank < rankCount; rank++)
             {
+                float spacing = rankSpacings[rank];
                 arcR -= spacing;
                 RankAnchor a = At(arcR);
                 // Bounded back-off: a hairpin can need well over one spacing of arc to open a full base
@@ -764,6 +786,18 @@ namespace FDG.Ai.Tactician
 
         /// <summary>Whether any leg of the candidate sweeps through impassible terrain - the fault the
         /// snake exists to avoid, cheap to check here without the full validator (#264 issue 4).</summary>
+        private static bool EndsOffTable(List<ModelMoveEntry> candidate)
+        {
+            foreach (ModelMoveEntry entry in candidate)
+            {
+                if (entry.Positions.Count == 0) continue;
+                ModelData m = entry.Model.GetValue();
+                if (MovementUtilities.OverhangInches(m.BaseShape, entry.Positions[^1], m.Facing) > 0.001f)
+                    return true;
+            }
+            return false;
+        }
+
         private static bool ClipsImpassible(List<ModelMoveEntry> candidate,
             IReadOnlyList<ITerrain> terrain, float baseRadiusInches)
         {
@@ -1465,6 +1499,36 @@ namespace FDG.Ai.Tactician
                 }
                 used[best] = true;
                 entries.Add(new ModelMoveEntry(models[best], new List<Position> { slot }));
+            }
+
+            // #489: the uniform spacing above is sized for the largest base, which leaves the troopers of a
+            // mixed-base unit (a joined hero) more than 1" apart - the line failed coherency at every step.
+            // Re-space each rank along the axis by the bases actually standing next to each other, keeping
+            // the rank centred where it was. A uniform unit is untouched.
+            float[] half = entries.Select(e =>
+            {
+                ModelData m = e.Model.GetValue();
+                var (hx, hz) = BaseShapeGeometry.FootprintHalfExtents(m.BaseShape, m.Facing);
+                return MathF.Max(hx, hz);
+            }).ToArray();
+            if (half.Max() - half.Min() > 1e-3f)
+            {
+                for (int first = 0; first < entries.Count; first += columns)
+                {
+                    int count = Math.Min(columns, entries.Count - first);
+                    var along = new float[count];
+                    for (int k = 1; k < count; k++)
+                        along[k] = along[k - 1] + half[first + k - 1] + half[first + k] + gap;
+                    float across = (first / columns - (rankCount - 1) / 2f) * perpSpacing;
+                    for (int k = 0; k < count; k++)
+                    {
+                        float a = along[k] - along[count - 1] / 2f;
+                        entries[first + k] = new ModelMoveEntry(entries[first + k].Model, new List<Position>
+                        {
+                            new Position(centerX + ax * a - az * across, centerZ + az * a + ax * across),
+                        });
+                    }
+                }
             }
             return entries;
         }

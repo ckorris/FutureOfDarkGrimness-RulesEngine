@@ -566,6 +566,39 @@ namespace FDG.Tests
 
         private static List<Weapon> RifleAndBlade() => new() { Rifle(), Blade() };
 
+        // #488: a unit held in reserve (Ambush) stands at (0,0). It was listed as an enemy, so charge approaches
+        // and range bands were aimed at the table corner; an Aircraft was offered as a charge target though it
+        // cannot be charged. Same for an off-table friend as an escort ward.
+        [Test]
+        public void Enumerate_NeverTargetsUnitsOffTheTable_OrChargesAnAircraft()
+        {
+            var unit = MakeUnit(_us, 5, new List<Weapon> { Rifle(), Blade() }, atX: 30f, atZ: 30f);
+            var onTable = MakeUnit(_them, 5, Blade(), atX: 40f, atZ: 30f);
+            var reserve = MakeUnit(_them, 5, Blade(), atX: 0f, atZ: 0f);
+            Rules.Dispatch.ReserveRules.PlaceInReserve(reserve.GetValue());
+            var flyer = MakeUnit(_them, 1, Rifle(), atX: 36f, atZ: 24f);
+            flyer.GetValue().AttachRuleDefinition(new ResolvedRule("Aircraft", CoreRuleCatalog.Aircraft));
+            var reservedFriend = MakeUnit(_us, 5, Rifle(), atX: 0f, atZ: 0f);
+            Rules.Dispatch.ReserveRules.PlaceInReserve(reservedFriend.GetValue());
+
+            List<MacroAction> actions = MacroActionGenerator.Enumerate(_evaluator, _tableState, unit,
+                candidateBudget: 1000);
+
+            Assert.That(actions.Where(a => ReferenceEquals(a.TargetEnemy, reserve.GetValue())), Is.Empty,
+                "an enemy in reserve is not a target");
+            Assert.That(actions.Where(a => a.Intent == EMacroIntent.ChargeToContact
+                    && ReferenceEquals(a.TargetEnemy, flyer.GetValue())), Is.Empty,
+                "an Aircraft cannot be charged");
+            Assert.That(actions.Any(a => a.Intent == EMacroIntent.EngageAtRange
+                    && ReferenceEquals(a.TargetEnemy, flyer.GetValue())), Is.True,
+                "an Aircraft can still be shot at");
+            Assert.That(actions.Any(a => a.Intent == EMacroIntent.ChargeToContact
+                    && ReferenceEquals(a.TargetEnemy, onTable.GetValue())), Is.True,
+                "the enemy on the table is still a charge target");
+            Assert.That(actions.Where(a => a.Intent == EMacroIntent.Escort), Is.Empty,
+                "the only friend is off the table: nothing to escort");
+        }
+
         private void MakeObjective(Position position) =>
             _store.Create(new ObjectiveData(position, _store));
 

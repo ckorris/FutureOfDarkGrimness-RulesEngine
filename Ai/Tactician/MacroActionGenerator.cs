@@ -232,7 +232,8 @@ namespace FDG.Ai.Tactician
                 }
 
                 // M5 - charge to contact (generated even when the exchange looks bad - diversity rule).
-                if (hasMelee)
+                // #488: never against an Aircraft - it cannot be charged (ClosestValidTarget, ChooseMeleeDefenderStage).
+                if (hasMelee && !Rules.Dispatch.AircraftRules.IsAircraft(enemy))
                 {
                     MacroAction charge = BuildCharge(unit, living, tableState, evaluator, self, enemy,
                         start, leadRadius, clearanceRadius, terrain, enemyFootprints,
@@ -1107,17 +1108,22 @@ namespace FDG.Ai.Tactician
         // #296: team-aware sides - the targeted families (bands, charges, fallback, block) must not
         // aim at a 2v2 teammate, and escort/concentrate/block should treat the teammate's units as
         // the assets they are. AreAllied with no team == same player, so 1v1 is unchanged.
+        // #488: only units on the table. A unit in reserve (Ambush), embarked, or flown off stands at (0,0) -
+        // candidates aimed at it (charge approaches, range bands, escorts) walked toward the table corner and
+        // took root slots the search then spent visits on.
         private static List<IUnit> LivingEnemies(ITableState tableState, PlayerID self) =>
             tableState.Units.Objects
                 .Where(u => !TacticalAnalysis.AreAllied(tableState, self, u.PlayerID)
-                    && u.Models.Any(m => m.GetIsAlive()))
+                    && u.Models.Any(m => m.GetIsAlive())
+                    && u.GetIsOnBattlefield())
                 .ToList();
 
         private static List<IUnit> LivingFriends(ITableState tableState, UnitData self) =>
             tableState.Units.Objects
                 .Where(u => TacticalAnalysis.AreAllied(tableState, self.PlayerID, u.PlayerID)
                     && !ReferenceEquals(u, self)
-                    && u.Models.Any(m => m.GetIsAlive()))
+                    && u.Models.Any(m => m.GetIsAlive())
+                    && u.GetIsOnBattlefield())
                 .ToList();
     }
 }

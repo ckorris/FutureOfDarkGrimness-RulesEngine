@@ -183,7 +183,7 @@ namespace FDG.Ai.Tactician.Search
             List<MacroAction> candidates = MacroActionGenerator.Enumerate(scratch.Evaluator, scratch.Table,
                 binding, _options.CandidateBudget, scratch.SeeThroughFriendlyUnits,
                 rank: c => ranked[c] = scratch.Planner.Score(c), routeAroundUnits: _options.RouteAroundUnits,
-                refineLadder: _options.RefineLadder);
+                refineLadder: _options.RefineLadder, legacy: _options.Legacy);
             SearchTiming.Stop(SearchTiming.Stage.Candidates, candidatesTiming);
             List<string> offered = OfferableActions(self, scratch.Evaluator);
 
@@ -298,7 +298,7 @@ namespace FDG.Ai.Tactician.Search
                 System.Threading.Interlocked.CompareExchange(ref _rules, new TacticianRuleLookup(table), null);
             var evaluator = new RuleEvaluator(new ProbabilisticDiceRoller(), ruleResolver: _rules);
             bool seeThrough = progress.Settings.SeeThroughFriendlyUnits;
-            var planner = new TacticianPlanner(table, evaluator, decisionLog: null, seeThrough) { Plan = _options.Plan };
+            var planner = new TacticianPlanner(table, evaluator, decisionLog: null, seeThrough) { Plan = _options.Plan, Legacy = _options.Legacy };
             var scratch = new Scratch
             {
                 Store = store,

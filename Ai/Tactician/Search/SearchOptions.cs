@@ -80,6 +80,9 @@ namespace FDG.Ai.Tactician.Search
         /// (<see cref="MovementPlanner.PlanningScene.RouteAroundUnits"/>). Set from <see cref="UctOptions.RouteAroundUnits"/>.</summary>
         public bool RouteAroundUnits { get; init; } = true;
 
+        /// <summary>#191 measurement switch: set from <see cref="UctOptions.Legacy"/>.</summary>
+        public bool Legacy { get; init; }
+
         /// <summary>#191 Phase D: set from <see cref="UctOptions.RefineLadder"/>.</summary>
         public bool RefineLadder { get; init; }
 

@@ -327,6 +327,11 @@ namespace FDG.Ai.Tactician
         /// validated and the one above it that did not (<see cref="LadderRefineSteps"/> bisections), so a
         /// blocked move stops near the obstacle instead of at half the distance.</summary>
         [ThreadStatic] internal static bool RefineLadder;
+
+        /// <summary>#191 measurement switch: build moves as the shipped (pre-Phase-D) bot did - none of the #489
+        /// formation fixes. Set per enumeration by <see cref="MacroActionGenerator.Enumerate"/> for one side of a
+        /// lab bench (bench --old-bot), so the whole set of fixes can be scored against the old bot. Never set in play.</summary>
+        [ThreadStatic] internal static bool Legacy;
         public const int LadderRefineSteps = 2;
 
         /// <summary>
@@ -689,7 +694,7 @@ namespace FDG.Ai.Tactician
                 // #489: a file hard against the table edge fanned its extra files off the board and never
                 // tried the other side - the edge is as closed as a wall.
                 if (files == 1 || (!ClipsImpassible(candidate, terrain, baseRadiusInches)
-                    && !EndsOffTable(candidate))) return candidate;
+                    && (Legacy || !EndsOffTable(candidate)))) return candidate;
                 fallback ??= candidate;
             }
             return fallback ?? StayInPlace(unit);
@@ -731,7 +736,7 @@ namespace FDG.Ai.Tactician
                 float slack = rankSlack[rank - 1] + rankSlack[rank];
                 bool uniform = slack < 1e-4f && MathF.Abs(rankRadius[rank] - baseRadiusInches) < 1e-4f
                     && MathF.Abs(rankRadius[rank - 1] - baseRadiusInches) < 1e-4f;
-                rankSpacings[rank] = uniform
+                rankSpacings[rank] = uniform || Legacy
                     ? spacing
                     : rankRadius[rank - 1] + rankRadius[rank] + Math.Max(Math.Min(edgeGap, 0.1f), edgeGap - slack);
             }
@@ -761,7 +766,7 @@ namespace FDG.Ai.Tactician
                                 sameBases = false;
                             offset += r0 + r1 + (acrossSpacing - 2f * baseRadiusInches);
                         }
-                        float across = (sameBases ? file * acrossSpacing : offset) * side;
+                        float across = (sameBases || Legacy ? file * acrossSpacing : offset) * side;
                         endI = new Position(endI.x + across * -anchor.DirZ, endI.z + across * anchor.DirX);
                     }
 
@@ -1350,8 +1355,8 @@ namespace FDG.Ai.Tactician
                 {
                     for (int j = i + 1; j < slots.Length; j++)
                     {
-                        if (MathF.Abs(extents[i].x - extents[j].x) > 1e-3f
-                            || MathF.Abs(extents[i].z - extents[j].z) > 1e-3f) continue;
+                        if (!Legacy && (MathF.Abs(extents[i].x - extents[j].x) > 1e-3f
+                            || MathF.Abs(extents[i].z - extents[j].z) > 1e-3f)) continue;
                         float di = Dist(starts[i], slots[i]), dj = Dist(starts[j], slots[j]);
                         float si = Dist(starts[i], slots[j]), sj = Dist(starts[j], slots[i]);
                         float keptMax = Math.Max(di, dj), swappedMax = Math.Max(si, sj);
@@ -1584,7 +1589,7 @@ namespace FDG.Ai.Tactician
                 var (hx, hz) = BaseShapeGeometry.FootprintHalfExtents(m.BaseShape, m.Facing);
                 return MathF.Max(hx, hz);
             }).ToArray();
-            if (half.Max() - half.Min() > 1e-3f)
+            if (!Legacy && half.Max() - half.Min() > 1e-3f)
             {
                 for (int first = 0; first < entries.Count; first += columns)
                 {

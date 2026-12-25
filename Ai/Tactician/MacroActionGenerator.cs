@@ -74,10 +74,12 @@ namespace FDG.Ai.Tactician
         public static List<MacroAction> Enumerate(RuleEvaluator evaluator, ITableState tableState,
             DataBinding<UnitData> unit, int candidateBudget = DefaultCandidateBudget,
             bool seeThroughFriendlyUnits = false, Func<MacroAction, float>? rank = null,
-            bool routeAroundUnits = true, bool refineLadder = false)
+            bool routeAroundUnits = true, bool refineLadder = false, bool legacy = false)
         {
             var __probe = global::FDG.Ai.Tactician.Search.SearchTiming.Start();
             MovementPlanner.RefineLadder = refineLadder;
+            MovementPlanner.Legacy = legacy;
+            if (legacy) routeAroundUnits = false;
             try
             {
             UnitData self = unit.GetValue();
@@ -450,7 +452,7 @@ namespace FDG.Ai.Tactician
             if (candidates.Count > candidateBudget) candidates = DistinctPlays(candidates);
             return PruneWithDiversity(candidates, candidateBudget, rank);
             }
-            finally { MovementPlanner.RefineLadder = false;  global::FDG.Ai.Tactician.Search.SearchTiming.Stop(global::FDG.Ai.Tactician.Search.SearchTiming.Stage.Enumerate, __probe); }
+            finally { MovementPlanner.RefineLadder = false; MovementPlanner.Legacy = false;  global::FDG.Ai.Tactician.Search.SearchTiming.Stop(global::FDG.Ai.Tactician.Search.SearchTiming.Stage.Enumerate, __probe); }
         }
 
         /// <summary>
@@ -852,7 +854,7 @@ namespace FDG.Ai.Tactician
             // land on or past the table edge, where the arriving formation hangs off the board and the
             // ladder halves a move that only needed its aim pulled in. Keep the aim a formation's
             // half-width inside the table.
-            if (living.Count > 0)
+            if (!MovementPlanner.Legacy && living.Count > 0)
             {
                 float cx = living.Average(mb => mb.GetValue().Position.x);
                 float cz = living.Average(mb => mb.GetValue().Position.z);

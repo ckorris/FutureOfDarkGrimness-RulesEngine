@@ -177,6 +177,9 @@ namespace FDG.Ai.Tactician
         /// more than one enemy, and job-directed advance lanes. Null = off, the scorer as it shipped.
         /// </summary>
         public PlanOptions? Plan { get; init; }
+
+        /// <summary>#191 measurement switch (bench --old-bot): this player's own activations build moves as the shipped bot did.</summary>
+        public bool Legacy { get; set; }
         private JobPlan? _jobPlan;
 
         /// <summary>The side's jobs on the board as it stands this activation (null when the plan layer is off).</summary>
@@ -509,7 +512,7 @@ namespace FDG.Ai.Tactician
             // #474: the pruning ranks within a family by this score, so the best candidate always survives.
             var ranked = new Dictionary<MacroAction, float>(ReferenceEqualityComparer.Instance);
             List<MacroAction> candidates = MacroActionGenerator.Enumerate(_evaluator, _tableState, _activeUnit,
-                seeThroughFriendlyUnits: _seeThroughFriendlyUnits, rank: c => ranked[c] = Score(c));
+                seeThroughFriendlyUnits: _seeThroughFriendlyUnits, rank: c => ranked[c] = Score(c), legacy: Legacy);
             MacroAction? best = null;
             string? bestAction = null;
             float bestScore = float.NegativeInfinity;
@@ -724,7 +727,7 @@ namespace FDG.Ai.Tactician
                 float bestScore = float.NegativeInfinity;
                 var ranked = new Dictionary<MacroAction, float>(ReferenceEqualityComparer.Instance);
                 foreach (MacroAction candidate in MacroActionGenerator.Enumerate(_evaluator, _tableState,
-                    _activeUnit, seeThroughFriendlyUnits: _seeThroughFriendlyUnits, rank: c => ranked[c] = Score(c)))
+                    _activeUnit, seeThroughFriendlyUnits: _seeThroughFriendlyUnits, rank: c => ranked[c] = Score(c), legacy: Legacy))
                 {
                     if (ActionNameFor(candidate, PrePlanOptions) == null) continue;
                     float score = ranked.TryGetValue(candidate, out float rankedScore) ? rankedScore : Score(candidate);

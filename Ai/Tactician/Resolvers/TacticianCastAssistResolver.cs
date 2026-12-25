@@ -23,10 +23,13 @@ namespace FDG.Ai.Tactician.Resolvers
         private readonly RuleEvaluator _evaluator;
         // #384: the game's see-through-allies setting, for the spell pricing's sight tests.
         private readonly bool _seeThroughFriendlyUnits;
+        // #191 measurement switch (bench --old-bot): ignore what earlier assisters spent, as the shipped bot did.
+        private readonly bool _legacy;
 
         public TacticianCastAssistResolver(ITableState tableState, RuleEvaluator evaluator,
-            bool seeThroughFriendlyUnits = false)
+            bool seeThroughFriendlyUnits = false, bool legacy = false)
         {
+            _legacy = legacy;
             _tableState = tableState;
             _evaluator = evaluator;
             _seeThroughFriendlyUnits = seeThroughFriendlyUnits;
@@ -52,7 +55,7 @@ namespace FDG.Ai.Tactician.Resolvers
             // way to the floor. Not known here: enemy hindrance declared after the friendly helpers.
             IUnit caster = request.CastingUnit.GetValue();
             int raw = CastSpellStage.CastSuccessThreshold - CastRollRules.Net(caster, _evaluator, live: false)
-                - GrantedRollModifiers.PeekNet(caster, ERollKind.Cast) - request.PriorModifier;
+                - GrantedRollModifiers.PeekNet(caster, ERollKind.Cast) - (_legacy ? 0 : request.PriorModifier);
             int cap = Math.Min(request.AvailableTokens, TacticianWeights.CastAssistMaxTokens);
             int useful;
             if (request.IsFriendly)

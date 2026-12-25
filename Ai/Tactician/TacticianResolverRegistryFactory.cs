@@ -40,7 +40,7 @@ namespace FDG.Ai.Tactician
             var evaluator = new Rules.Dispatch.RuleEvaluator(new ProbabilisticDiceRoller(),
                 ruleResolver: TacticianWeights.ReadGrantedRules > 0f ? new TacticianRuleLookup(tableState) : null);
             planner = new TacticianPlanner(tableState, evaluator, options.DecisionLog,
-                options.SeeThroughFriendlyUnits);
+                options.SeeThroughFriendlyUnits) { Legacy = options.Search?.Legacy ?? false };
 
             // A4-1: activation order by urgency (also announces the active unit to the planner).
             // #389: the kill term's sight gate follows the same #384 house rule the planner does.
@@ -111,7 +111,7 @@ namespace FDG.Ai.Tactician
             registry.RegisterResolver(new Resolvers.TacticianChooseSpellResolver(planner,
                 new FDG.Ai.Resolvers.AiChooseSpellResolver()));
             registry.RegisterResolver(new Resolvers.TacticianCastAssistResolver(tableState, evaluator,
-                options.SeeThroughFriendlyUnits));
+                options.SeeThroughFriendlyUnits, legacy: options.Search?.Legacy ?? false));
 
             // #442 (#434 Versatile Expert / Warrior): the activation-start "pick one effect" (AP(+1) or +1 to hit) by
             // what each pick is worth against this activation's best target; solo's first option otherwise.

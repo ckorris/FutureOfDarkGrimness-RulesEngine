@@ -186,6 +186,7 @@ namespace FDG.Ai.Tactician.Search
                 {
                     WorkerSeed = workerSeed, Cancellation = deadline.Token, RootNoise = options.RootNoise,
                     Net = policy, Plan = options.Plan, RouteAroundUnits = options.RouteAroundUnits, RefineLadder = options.RefineLadder,
+                    Legacy = options.Legacy,
                 };
                 return Task.FromResult(SearchTree.FromRoot(boundary, treeOptions,
                     new TacticianActionSpace(treeOptions), evaluator));
@@ -526,6 +527,10 @@ namespace FDG.Ai.Tactician.Search
 
         /// <summary>#191 Phase D: move candidates re-route around enemy units standing in their lane. Off = shipped.</summary>
         public bool RouteAroundUnits { get; init; } = true;
+
+        /// <summary>#191 measurement switch (bench --old-bot): play as the shipped (pre-Phase-D) bot - terrain-only
+        /// routes, none of the #489 formation fixes, cast assists blind to earlier assists. Never set in play.</summary>
+        public bool Legacy { get; init; }
 
         /// <summary>#191 Phase D: a halved move searches back up toward the obstacle (<see cref="MovementPlanner.RefineLadder"/>). Off = shipped.</summary>
         public bool RefineLadder { get; init; }

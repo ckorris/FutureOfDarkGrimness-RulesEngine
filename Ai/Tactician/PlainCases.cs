@@ -55,7 +55,7 @@ namespace FDG.Ai.Tactician
                 MacroActionGenerator.Enumerate(evaluator, state, binding, routeAroundUnits: routeAroundUnits,
                     refineLadder: refineLadder);
             }
-            finally { MovementPlanner.LadderTrace = null; }
+            finally { MovementPlanner.LadderTrace = null; MovementPlanner.LadderTag = null; }
             if (runs.Count == 0) return null;
 
             int shortRuns = 0, stays = 0;
@@ -65,7 +65,7 @@ namespace FDG.Ai.Tactician
                 if ((run.Ending != "halved" && run.Ending != "refined") || run.GotInches >= 0.5f * run.AskedInches) continue;
                 shortRuns++;
                 if (run.GotInches <= 0f) stays++;
-                string kinds = run.FirstFaults.ToString().Replace(", ", "+");
+                string kinds = run.Tag + "/" + run.FirstFaults.ToString().Replace(", ", "+");
                 faults[kinds] = faults.TryGetValue(kinds, out int seen) ? seen + 1 : 1;
             }
             string detail = faults.Count == 0 ? "-" : string.Join(" ", faults.Select(pair => $"{pair.Key}:{pair.Value}"));

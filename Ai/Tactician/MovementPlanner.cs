@@ -309,7 +309,14 @@ namespace FDG.Ai.Tactician
         /// for, the step that validated (0 = stayed in place), what was wrong with the first attempt, and
         /// how it ended ("first", "halved", "snake", "reaim").</summary>
         internal readonly record struct LadderRun(float AskedInches, float GotInches,
-            MovementUtilities.EMoveFaultKinds FirstFaults, string Ending);
+            MovementUtilities.EMoveFaultKinds FirstFaults, string Ending)
+        {
+            /// <summary>The intent being planned (<see cref="LadderTag"/> when the run was recorded).</summary>
+            public string Tag { get; } = LadderTag ?? "?";
+        }
+
+        /// <summary>Measurement only: the intent the generator is planning, stamped onto each <see cref="LadderRun"/>.</summary>
+        [ThreadStatic] internal static string? LadderTag;
 
         /// <summary>Measurement only (PlainCases.AuditStalls): when set on this thread, every ladder run
         /// appends itself. Null in play and in the search.</summary>
@@ -706,16 +713,27 @@ namespace FDG.Ai.Tactician
             // off the one ahead by the bases actually standing in the two ranks, keeping the same
             // edge-to-edge gap. A uniform unit keeps `spacing` verbatim.
             float edgeGap = spacing - 2f * baseRadiusInches;
+            // Non-round bases (ovals, rectangles): the spacing is laid out with circumscribed radii, so the
+            // real edge-to-edge gap can exceed the nominal one by each base's (circumscribed - inscribed)
+            // slack - a sliver strung at 0.9" then breaks the 1" rule. Take the slack out of the gap.
             var rankRadius = new float[rankCount];
+            var rankSlack = new float[rankCount];
             for (int i = 0; i < order.Count; i++)
-                rankRadius[i / files] = Math.Max(rankRadius[i / files],
-                    order[i].GetValue().BaseShape.CircumscribedRadiusInches);
+            {
+                ModelData m = order[i].GetValue();
+                float circumscribed = m.BaseShape.CircumscribedRadiusInches;
+                rankRadius[i / files] = Math.Max(rankRadius[i / files], circumscribed);
+                rankSlack[i / files] = Math.Max(rankSlack[i / files], circumscribed - m.BaseRadiusInches);
+            }
             var rankSpacings = new float[rankCount];
             for (int rank = 1; rank < rankCount; rank++)
             {
-                bool uniform = MathF.Abs(rankRadius[rank] - baseRadiusInches) < 1e-4f
+                float slack = rankSlack[rank - 1] + rankSlack[rank];
+                bool uniform = slack < 1e-4f && MathF.Abs(rankRadius[rank] - baseRadiusInches) < 1e-4f
                     && MathF.Abs(rankRadius[rank - 1] - baseRadiusInches) < 1e-4f;
-                rankSpacings[rank] = uniform ? spacing : rankRadius[rank - 1] + rankRadius[rank] + edgeGap;
+                rankSpacings[rank] = uniform
+                    ? spacing
+                    : rankRadius[rank - 1] + rankRadius[rank] + Math.Max(Math.Min(edgeGap, 0.1f), edgeGap - slack);
             }
             for (int attempt = 0; attempt < RepackCorrectionAttempts; attempt++)
             {
@@ -731,7 +749,19 @@ namespace FDG.Ai.Tactician
                     if (files > 1)
                     {
                         // Offset parallel files perpendicular to the local path direction.
-                        float across = file * acrossSpacing * side;
+                        // #489: a small base beside big ones sits off its neighbour by their two radii,
+                        // not by the unit's largest base twice (which stranded it past the 1" rule).
+                        float offset = 0f;
+                        bool sameBases = true;
+                        for (int f = 1; f <= file; f++)
+                        {
+                            float r0 = order[i - file + f - 1].GetValue().BaseShape.CircumscribedRadiusInches;
+                            float r1 = order[i - file + f].GetValue().BaseShape.CircumscribedRadiusInches;
+                            if (MathF.Abs(r0 - baseRadiusInches) > 1e-4f || MathF.Abs(r1 - baseRadiusInches) > 1e-4f)
+                                sameBases = false;
+                            offset += r0 + r1 + (acrossSpacing - 2f * baseRadiusInches);
+                        }
+                        float across = (sameBases ? file * acrossSpacing : offset) * side;
                         endI = new Position(endI.x + across * -anchor.DirZ, endI.z + across * anchor.DirX);
                     }
 

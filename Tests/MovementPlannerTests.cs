@@ -151,6 +151,35 @@ namespace FDG.Tests
             Assert.That(NetCentroidMove(move, cx, cz), Is.GreaterThan(3f));
         }
 
+        // #489: three big bases and one small one in a two-file sliver - the small base was placed a
+        // big-base spacing from everyone and broke the 1" rule (the Jetbike Protectors position).
+        [Test]
+        public void BuildSnakeCandidate_TwoFiles_MixedBaseSizes_KeepsTheSmallBaseInCoherency()
+        {
+            (float x, float z, float r)[] layout =
+            {
+                (34.90f, 24.92f, 1.37f), (34.33f, 22.56f, 1.37f), (34.52f, 20.89f, 0.49f), (35.90f, 20.23f, 1.37f),
+            };
+            var models = new List<DataBinding<ModelData>>();
+            foreach (var (x, z, r) in layout)
+            {
+                var model = new ModelData(baseRadiusInches: r, weapons: new List<Weapon>(),
+                    initialPosition: new Position(x, z), gameDataStore: _store);
+                models.Add(_store.GetDataBinding<ModelData>(_store.Create(model)));
+            }
+            DataBinding<UnitData> unit = MakeUnit(models);
+            (float cx, float cz) = Centroid(models);
+            var path = new List<Position> { new Position(cx, cz), new Position(cx + 3f, cz + 30f) };
+
+            List<ModelMoveEntry> move = MovementPlanner.BuildSnakeCandidate(unit, models, path,
+                arcLengthInches: 10f, terrain: new List<ITerrain>(), baseRadiusInches: 1.37f,
+                maxDistanceInches: 12f, rankSpacingInches: 2f * 1.37f + MovementPlanner.SliverRankGapInches);
+
+            bool valid = MovementUtilities.ValidatePaths(move, maxDistanceInches: 12f, out var errors);
+            Assert.That(valid, Is.True, "Errors: " + string.Join(", ",
+                errors.Select(e => MovementUtilities.ErrorReasonToString(e.ErrorReasonType))));
+        }
+
         private List<DataBinding<ModelData>> MakeMixedModels()
         {
             (float x, float z, float r)[] layout =

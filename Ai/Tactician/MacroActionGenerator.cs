@@ -650,6 +650,7 @@ namespace FDG.Ai.Tactician
             IReadOnlyDictionary<ModelID, (float Advance, float Rush, float Charge)> perModelBudgets,
             MovementPlanner.PlanningScene scene, float selfChargeBudget)
         {
+            if (MovementPlanner.LadderTrace != null) MovementPlanner.LadderTag = "ChargeToContact";
             // #191 search perf pass 6: the unit's own charge budget comes in from the enumeration (one
             // set of dispatches per activation, not one per charge target).
             float fullChargeReach = MovementRuleQueries.EffectiveChargeDistanceAgainst(self, enemy,
@@ -769,6 +770,7 @@ namespace FDG.Ai.Tactician
             bool canMoveThroughEnemies, bool ignoresDifficult, bool ignoresAllTerrain,
             Func<TerrainGrid> sharedGrid, MovementPlanner.PlanningScene? scene = null)
         {
+            if (MovementPlanner.LadderTrace != null) MovementPlanner.LadderTag = "Contest";
             Position marker = objective.Position;
             float leadRadius = living.Min(mb => mb.GetValue().BaseShape.CircumscribedRadiusInches);
             float aimDistance = Math.Max(0.5f,
@@ -829,6 +831,8 @@ namespace FDG.Ai.Tactician
 
         // --- planning core ------------------------------------------------------------------------
 
+        private const float TableAimMaxInsetInches = 4f;
+
         private static MacroAction Plan(EMacroIntent intent, string rationale, EActionType actionType,
             DataBinding<UnitData> unit, List<DataBinding<ModelData>> living, ITableState tableState,
             RuleEvaluator evaluator, Position goal, PlanBudget budget,
@@ -839,10 +843,28 @@ namespace FDG.Ai.Tactician
             (float X, float Z)? lineAxis = null, Func<TerrainGrid>? sharedGrid = null,
             MovementPlanner.PlanningScene? scene = null)
         {
+            if (MovementPlanner.LadderTrace != null) MovementPlanner.LadderTag = intent.ToString();
             // The MOVE takes the float-precision margin; the VALIDATOR keeps the full budget
             // (the ResolverGuide gotcha - giving both the same reduced number makes the first
             // candidate fail its own budget check and the ladder halve a legal move).
             float safeBudget = Math.Max(0f, budget.Inches - 0.001f);
+            // #191 stall audit: fall-back, standoff and escort aims are computed off other units and can
+            // land on or past the table edge, where the arriving formation hangs off the board and the
+            // ladder halves a move that only needed its aim pulled in. Keep the aim a formation's
+            // half-width inside the table.
+            if (living.Count > 0)
+            {
+                float cx = living.Average(mb => mb.GetValue().Position.x);
+                float cz = living.Average(mb => mb.GetValue().Position.z);
+                float halfWidth = Math.Min(TableAimMaxInsetInches, living.Max(mb =>
+                {
+                    ModelData m = mb.GetValue();
+                    return Distance(new Position(cx, cz), m.Position) + m.BaseShape.CircumscribedRadiusInches;
+                }));
+                goal = new Position(
+                    Math.Clamp(goal.x, halfWidth, GameWideConstants.DEFAULT_TABLE_WIDTH_INCHES - halfWidth),
+                    Math.Clamp(goal.z, halfWidth, GameWideConstants.DEFAULT_TABLE_HEIGHT_INCHES - halfWidth));
+            }
             (List<ModelMoveEntry> move, List<Position> route) = MovementPlanner.PlanMoveAlongRoute(
                 unit, living, tableState, goal,
                 safeBudget, safeBudget, budget.PerModel,

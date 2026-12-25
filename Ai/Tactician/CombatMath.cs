@@ -634,6 +634,9 @@ namespace FDG.Ai.Tactician
             global::FDG.Ai.Tactician.Search.SearchTiming.Stop(global::FDG.Ai.Tactician.Search.SearchTiming.Stage.VolleyHit, __hitProbe);
 
             var bonusAttacks = new BonusAttackSink();
+            // #499 Primal / Royal Warrior: follow-up attacks the volley's own 6s to hit earned (RollToHitStage
+            // carries them to ResolveBonusAttacksStage); they join the block-roll ones ResolveSaves adds below.
+            if (completeOps.Count > 0) bonusAttacks.ApplyFrom(completeOps);
             var __saveProbe = global::FDG.Ai.Tactician.Search.SearchTiming.Start();
             float wounds = ResolveSaves(evaluator, atk, def, weapon, groups, apReduction,
                 saveNet, coverBonus, context.IsMelee, notes, bonusAttacks, defenderModels, carrier,
@@ -642,8 +645,8 @@ namespace FDG.Ai.Tactician
                 isClosestTarget: context.IsClosestTarget);
             global::FDG.Ai.Tactician.Search.SearchTiming.Stop(global::FDG.Ai.Tactician.Search.SearchTiming.Stage.VolleySave, __saveProbe);
 
-            // --- ResolveBonusMeleeAttacksStage mirror (#376 Bloodthirsty): the follow-up batch earned
-            // by block-roll 1s, priced first-order - the same hit threshold and weapon, plain saves.
+            // --- ResolveBonusAttacksStage mirror (#376 Bloodthirsty, #499 Primal / Royal Warrior): the follow-up
+            // batch earned by block-roll 1s and by the volley's own 6s to hit, priced first-order - the same hit threshold and weapon, plain saves.
             // The engine's real child batch reruns the weapon's on-6 rules on the bonus dice and this
             // mirror does not (nor does it chain, matching the rule); exact for plain weapons,
             // understating exotic ones - the conservative side.
@@ -653,9 +656,9 @@ namespace FDG.Ai.Tactician
                 float bonusHits = bonusRolls.AtOrAbove(DiceUtilities.ClampSuccessRollNeeded(hitRollNeeded));
                 if (bonusHits > 0f)
                 {
-                    NoteIf(true, $"{weapon.Name}: Bloodthirsty follow-up priced first-order", notes);
+                    NoteIf(true, $"{weapon.Name}: follow-up attacks priced first-order", notes);
                     // #423: the follow-up batch is the same attack, so it draws on the same Parry pool (the engine's
-                    // ResolveBonusMeleeAttacksStage hands its child batch the parent's budget).
+                    // ResolveBonusAttacksStage hands its child batch the parent's budget).
                     List<SuccessfulHitInfo> bonusGroups = new List<SuccessfulHitInfo> { SingleGroupInfo(bonusHits) };
                     if (context.IsMelee && parry != null) ApplyParry(bonusGroups, parry);
                     wounds += ResolveSaves(evaluator, atk, def, weapon,

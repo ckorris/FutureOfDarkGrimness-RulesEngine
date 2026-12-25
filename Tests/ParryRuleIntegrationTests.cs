@@ -226,6 +226,32 @@ namespace FDG.Tests
             Assert.That(ParryBeats(presenter).Last().ModifierTags, Does.Contain("6 of 6 Parry dice used this attack"));
         }
 
+        // D8 / #499: a follow-up batch (Bloodthirsty's block-roll 1s, Primal's own 6s to hit) is the same attack, so its
+        // hits are parried from what is left of the pool. Until #499 the child chain was handed the pool but had no
+        // Parry step, so follow-up hits were never parried.
+        [Test]
+        public async Task AFollowUpBatch_IsParriedFromTheRemainderOfTheAttacksPool()
+        {
+            // 6 x Parry(1) = 6 dice. Claws: four 6s to hit (4 hits, 4 follow-ups earned) -> 4 Parry dice; the follow-up's
+            // 4 hits get the 2 dice left.
+            var roller = new ScriptedRoller(4);
+            roller.QueueFace(6); roller.QueueFace(1); roller.QueueFace(6); // claws: hits (all 6s), Parry, saves
+            roller.QueueFace(4); roller.QueueFace(1); roller.QueueFace(6); // follow-up: hits, Parry, saves
+            Weapon claws = Claws(4, "Claws");
+            DataBinding<UnitData> charger = MakeUnit("Charger", new[] { new List<Weapon> { claws } }, woundsPerModel: 3);
+            SpecialRuleDefinition primal = BonusAttackOnHitDefinitions.Attacking();
+            charger.GetValue().AttachRuleDefinition(new ResolvedRule(primal.Name, primal));
+            DataBinding<UnitData> defender = MakeUnit("Defender", 6, HandWeapon(1));
+            ParryTestContext ctx = Context(roller);
+            CombatActionContext attack = Attack(ctx, charger, defender);
+
+            await RunSwing(ctx, attack, claws);
+
+            Assert.That(roller.Counts, Is.EqualTo(new[] { 4f, 4f, 4f, 4f, 2f, 4f }),
+                "hits 4, Parry 4, saves 4; follow-up hits 4, Parry 2 (the remainder), saves 4");
+            Assert.That(attack.ParryBudget.Remaining, Is.EqualTo(0f));
+        }
+
         [Test]
         public async Task AThirdSwing_WithThePoolSpent_RollsNoParryDice_AndTheLogSaysWhy()
         {

@@ -37,6 +37,7 @@ namespace FDG.Ai.Tactician.Learning
             "IgnoreLineOfSight", "IgnoreSightBlockerCover", "DeferDeployment", "Disembark", "Embark",
             "Teleport", "MoraleTestThen", "RepositionAtActivation", "RepositionOnDeploy", "ClearTokenOnRoll",
             "GrantTokenOnRoll", "ApplyFatigue", "CountAsInTerrain", "DangerousTerrainTest", "MarkTarget",
+            "AddBonusAttackOnHit",
         };
 
         private static readonly Dictionary<string, int> SlotByName = BuildIndex();

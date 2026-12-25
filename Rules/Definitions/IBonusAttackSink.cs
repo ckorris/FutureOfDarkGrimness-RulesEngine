@@ -7,7 +7,7 @@ namespace FDG.Rules.Definitions;
 /// itself here; the wound stage folds the SUM (fractional under the probabilistic roller - the
 /// count derives from a dice histogram and is never int-locked) and posts it for the melee swing
 /// chain's bonus batch. The batch itself is a real child attack chain, not a sink read - see
-/// ResolveBonusMeleeAttacksStage.
+/// ResolveBonusAttacksStage.
 /// </summary>
 public interface IBonusAttackSink
 {

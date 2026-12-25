@@ -215,6 +215,9 @@ namespace FDG.Stages
                 .AddChild(new RollToSaveStage<ICombatMetadata>(GameContext, this), out var rollToSave)
                 .AddChild(new AssignWoundsStage<ICombatMetadata>(GameContext, this), out var assignWounds)
                 .AddChild(new ApplyWoundsStage<ICombatMetadata>(GameContext, this), out var applyWounds)
+                // #499: the strafe's own 6s to hit can earn follow-up attacks (Primal ...); they land before the
+                // morale check, which reads the defender's wounds against the pre-strafe baseline.
+                .AddChild(new ResolveBonusAttacksStage(GameContext, this), out var bonusAttacks)
                 .AddChild(new ResolveStrafeMoraleStage(GameContext, this), out var resolveMorale)
                 .AddSibling(nameof(OnStrafeResolved), OnStrafeResolved, out string strafeResolvedEvent)
                 .Build();
@@ -227,9 +230,10 @@ namespace FDG.Stages
                 .BindNextStage(determineSaveRollsNeeded)
                 .BindNextStage(rollToSave)
                 .BindNextStage(assignWounds)
-                .BindNextStage(applyWounds)
-                .BindNextStage(resolveMorale)
-                .BindToEvent(strafeResolvedEvent);
+                .BindNextStage(applyWounds);
+            applyWounds.NextStage.Bind(bonusAttacks);
+            bonusAttacks.OnBonusAttacksResolved.Bind(resolveMorale);
+            resolveMorale.BindToEvent(strafeResolvedEvent);
 
             return dictionary;
         }

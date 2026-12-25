@@ -77,12 +77,12 @@ namespace FDG.Tests
                 },
                 System.Array.Empty<ActivatedAbility>());
 
-            /// <summary>Bloodborn / Clan Warrior / Primal / Predator / Royal Warrior: one extra hit per natural 6 (#434 D7).</summary>
+            /// <summary>Bloodborn / Clan Warrior / Primal / Predator / Royal Warrior: one follow-up attack per natural 6 (#499).</summary>
             public static SpecialRuleDefinition Bloodborn => new("Bloodborn",
                 new[]
                 {
                     new HookEntry(EHookID.Shooting_OnHitRollComplete, new Condition.UnmodifiedRollEquals(6),
-                        new Effect.AddExtraHit(6, 1), ELifetime.ThisAttack),
+                        new Effect.AddBonusAttackOnHit(6, 1), ELifetime.ThisAttack),
                 },
                 System.Array.Empty<ActivatedAbility>());
 
@@ -549,31 +549,34 @@ namespace FDG.Tests
                 Is.EqualTo(4));
         }
 
-        // --- D: Enhanced Bloodborn (and Clan Warrior / Primal / Predator / Royal Warrior): extra hits on successful 5-6 ----
+        // --- D: Enhanced Bloodborn (and Clan Warrior / Primal / Predator / Royal Warrior): extra attacks on successful 5-6 -
         // The 5 face is the delta, gated on the 5 having HIT (Condition.UnmodifiedRollHits reads the hit threshold the
-        // stage split the successes with); the base's one-extra-hit approximation of "+1 attack" (#434 D7) is inherited.
+        // stage split the successes with). #499: each face earns a follow-up ATTACK (RollToHitResults.BonusAttacks, rolled
+        // by ResolveBonusAttacksStage - see ExtraAttackOnSixRuleIntegrationTests), not the extra hit of #434 D7.
         // FixedFaceDiceRoller, not FixedDiceRoller: the latter's TotalRolls is always 1, so it cannot show a miss.
 
         [Test]
-        public async Task EnhancedBloodborn_WithBloodborn_ASuccessfulFive_ScoresOneExtraHit()
+        public async Task EnhancedBloodborn_WithBloodborn_ASuccessfulFive_EarnsOneFollowUpAttack()
         {
             _ctx = new WoundTestContext(_store, new CapturingWoundRequester(), new FixedFaceDiceRoller(5));
             DataBinding<UnitData> berserkers = MakeUnit("Berserkers", 0f, 1, Bases.Bloodborn, Enhanced36Definitions.HitsOnFive());
 
             RollToHitResults hits = await Hits(new Weapon("Gun", 24f, 1, 0), berserkers, MakeUnit("Target", 10f, 1), 10f);
 
-            Assert.That(TotalHits(hits), Is.EqualTo(2f), "a 5 against 4+: the hit plus the Enhanced extra");
-            Assert.That(HitsOfKind(hits, EHitSourceKind.ExtraHits), Is.EqualTo(1f));
+            Assert.That(TotalHits(hits), Is.EqualTo(1f), "a 5 against 4+ is one hit - the Enhanced face adds an attack, not a hit");
+            Assert.That(HitsOfKind(hits, EHitSourceKind.ExtraHits), Is.Zero);
+            Assert.That(hits.BonusAttacks, Is.EqualTo(1f));
         }
 
         [Test]
-        public async Task EnhancedBloodborn_WithBloodborn_ASix_ScoresOneExtraHit_NotTwo()
+        public async Task EnhancedBloodborn_WithBloodborn_ASix_EarnsOneFollowUpAttack_NotTwo()
         {
             _ctx = new WoundTestContext(_store, new CapturingWoundRequester(), new FixedFaceDiceRoller(6));
             DataBinding<UnitData> berserkers = MakeUnit("Berserkers", 0f, 1, Bases.Bloodborn, Enhanced36Definitions.HitsOnFive());
 
-            Assert.That(TotalHits(await Hits(new Weapon("Gun", 24f, 1, 0), berserkers, MakeUnit("Target", 10f, 1), 10f)),
-                Is.EqualTo(2f), "the 6 is the base's face alone - the delta is only the 5");
+            RollToHitResults hits = await Hits(new Weapon("Gun", 24f, 1, 0), berserkers, MakeUnit("Target", 10f, 1), 10f);
+            Assert.That(TotalHits(hits), Is.EqualTo(1f));
+            Assert.That(hits.BonusAttacks, Is.EqualTo(1f), "the 6 is the base's face alone - the delta is only the 5");
         }
 
         [Test]
@@ -583,16 +586,18 @@ namespace FDG.Tests
             _ctx = new WoundTestContext(_store, new CapturingWoundRequester(), new FixedFaceDiceRoller(5));
             DataBinding<UnitData> berserkers = MakeUnit("Berserkers", 0f, 1, Bases.Bloodborn, Enhanced36Definitions.HitsOnFive());
 
-            Assert.That(TotalHits(await Hits(new Weapon("Gun", 24f, 1, 0), berserkers, MakeUnit("Target", 10f, 1), 10f,
-                needed: 6)), Is.EqualTo(0f));
+            RollToHitResults hits = await Hits(new Weapon("Gun", 24f, 1, 0), berserkers, MakeUnit("Target", 10f, 1), 10f,
+                needed: 6);
+            Assert.That(TotalHits(hits), Is.EqualTo(0f));
+            Assert.That(hits.BonusAttacks, Is.Zero);
         }
 
         [TestCase(5, 0f)]
         [TestCase(6, 1f)]
         public async Task EnhancedBloodborn_FatiguedMelee_GetsNothingFromFivesOrSixes(int face, float expectedHits)
         {
-            // Fatigue: 6s only, and those 6s "don't count as rolls of 6 for special rules" (#418) - so no extra hit from
-            // either face. Through the real DetermineHitRollStage, which sets the 6+ threshold.
+            // Fatigue: 6s only, and those 6s "don't count as rolls of 6 for special rules" (#418) - so no follow-up attack
+            // from either face. Through the real DetermineHitRollStage, which sets the 6+ threshold.
             _ctx = new WoundTestContext(_store, new CapturingWoundRequester(), new FixedFaceDiceRoller(face));
             DataBinding<UnitData> berserkers = MakeUnit("Berserkers", 0f, 1, Bases.Bloodborn, Enhanced36Definitions.HitsOnFive());
             FatigueUtilities.ApplyFatigued(berserkers.GetValue());
@@ -612,7 +617,8 @@ namespace FDG.Tests
             Assert.That(threshold.HitRollNeeded, Is.EqualTo(6), "fatigued: 6s only");
             Assert.That(metadata.QueryForResult(out RollToHitResults hits), Is.True);
             Assert.That(TotalHits(hits), Is.EqualTo(expectedHits), face == 5 ? "the 5 missed" : "the 6 hits, once");
-            Assert.That(HitsOfKind(hits, EHitSourceKind.ExtraHits), Is.Zero, "no extra hit from a 5 or a 6");
+            Assert.That(HitsOfKind(hits, EHitSourceKind.ExtraHits), Is.Zero);
+            Assert.That(hits.BonusAttacks, Is.Zero, "no follow-up attack from a 5 or a 6");
         }
 
         [Test]
@@ -621,23 +627,31 @@ namespace FDG.Tests
             _ctx = new WoundTestContext(_store, new CapturingWoundRequester(), new FixedFaceDiceRoller(5));
             DataBinding<UnitData> pretenders = MakeUnit("Pretenders", 0f, 1, Enhanced36Definitions.HitsOnFive());
 
-            Assert.That(TotalHits(await Hits(new Weapon("Gun", 24f, 1, 0), pretenders, MakeUnit("Target", 10f, 1), 10f)),
-                Is.EqualTo(1f));
+            RollToHitResults hits = await Hits(new Weapon("Gun", 24f, 1, 0), pretenders, MakeUnit("Target", 10f, 1), 10f);
+            Assert.That(TotalHits(hits), Is.EqualTo(1f));
+            Assert.That(hits.BonusAttacks, Is.Zero);
         }
 
         [Test]
         public async Task EnhancedBloodborn_HistogramMode_PricesTheFivesAtOneInSix()
         {
-            // 6 dice at 4+: 3 hits; the base adds 1 (the 6s), the Enhanced arm adds 1 more (the 5s, all successful at 4+).
+            // 6 dice at 4+: 3 hits; the base earns 1 follow-up attack (the 6s), the Enhanced arm 1 more (the 5s, all
+            // successful at 4+).
             DataBinding<UnitData> plain = MakeUnit("Berserkers", 0f, 1, Bases.Bloodborn);
             DataBinding<UnitData> enhanced = MakeUnit("Berserkers", 0f, 1, Bases.Bloodborn, Enhanced36Definitions.HitsOnFive());
 
-            Assert.That(TotalHits(await Hits(new Weapon("Gun", 24f, 6, 0), plain, MakeUnit("Target", 10f, 1), 10f, attacks: 6)),
-                Is.EqualTo(4f).Within(0.0001f));
-            Assert.That(TotalHits(await Hits(new Weapon("Gun", 24f, 6, 0), enhanced, MakeUnit("Target", 10f, 1), 10f, attacks: 6)),
-                Is.EqualTo(5f).Within(0.0001f));
-            Assert.That(TotalHits(await Hits(new Weapon("Gun", 24f, 6, 0), enhanced, MakeUnit("Target", 10f, 1), 10f, attacks: 6,
-                needed: 6)), Is.EqualTo(2f).Within(0.0001f), "needing 6s: 1 hit plus the base's extra; the 5s all missed");
+            RollToHitResults basic = await Hits(new Weapon("Gun", 24f, 6, 0), plain, MakeUnit("Target", 10f, 1), 10f, attacks: 6);
+            Assert.That(TotalHits(basic), Is.EqualTo(3f).Within(0.0001f));
+            Assert.That(basic.BonusAttacks, Is.EqualTo(1f).Within(0.0001f));
+
+            RollToHitResults both = await Hits(new Weapon("Gun", 24f, 6, 0), enhanced, MakeUnit("Target", 10f, 1), 10f, attacks: 6);
+            Assert.That(TotalHits(both), Is.EqualTo(3f).Within(0.0001f));
+            Assert.That(both.BonusAttacks, Is.EqualTo(2f).Within(0.0001f));
+
+            RollToHitResults sixes = await Hits(new Weapon("Gun", 24f, 6, 0), enhanced, MakeUnit("Target", 10f, 1), 10f, attacks: 6,
+                needed: 6);
+            Assert.That(TotalHits(sixes), Is.EqualTo(1f).Within(0.0001f));
+            Assert.That(sixes.BonusAttacks, Is.EqualTo(1f).Within(0.0001f), "needing 6s: the base's face only; the 5s all missed");
         }
 
         // --- E: the wrappers - Enhanced X Aura ("this model and its unit get Enhanced X") and Enhanced X Buff ------------
@@ -698,11 +712,11 @@ namespace FDG.Tests
 
             float Extra() 
             {
-                var sink = new HitInjectionSink();
+                var sink = new BonusAttackSink();
                 sink.ApplyFrom(harness.EvaluateAll(
                     new HitRollCompleteContext(raptors, enemy, TestDice.Faces(5), 10f, HitRollNeeded: 4),
                     RuleParticipant.Actor(raptors), RuleParticipant.Subject(enemy)));
-                return sink.TotalExtraHits;
+                return sink.TotalBonusAttacks;
             }
 
             Assert.That(Extra(), Is.EqualTo(1f), "the granted Enhanced pays the successful 5 - once");

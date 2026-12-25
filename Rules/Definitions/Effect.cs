@@ -29,6 +29,8 @@ namespace FDG.Rules.Definitions;
 [JsonDerivedType(typeof(AddExtraHit), "addExtraHit")]
 [JsonDerivedType(typeof(AddExtraWound), "addExtraWound")]
 [JsonDerivedType(typeof(AddBonusAttack), "addBonusAttack")]
+// #499: the same follow-up attacks, earned by the attacker's own hit roll (Primal, Royal Warrior, Predator ...).
+[JsonDerivedType(typeof(AddBonusAttackOnHit), "addBonusAttackOnHit")]
 [JsonDerivedType(typeof(SelfWoundOnUnmodifiedRoll), "selfWoundOnUnmodifiedRoll")]
 [JsonDerivedType(typeof(MovementBonus), "movementBonus")]
 [JsonDerivedType(typeof(IgnoreRule), "ignoreRule")]
@@ -346,11 +348,12 @@ public abstract record Effect
     /// <see cref="Count"/> follow-up attacks with the weapon whose hits were blocked (#376
     /// Bloodthirsty Fighter). Same histogram read as <see cref="AddExtraWound"/>, but the output is
     /// new ATTACK dice, not wounds: the melee swing chain runs them as a real child batch (hit ->
-    /// save -> wound, the weapon's own rules included) via <c>ResolveBonusMeleeAttacksStage</c>, which
+    /// save -> wound, the weapon's own rules included) via <c>ResolveBonusAttacksStage</c>, which
     /// refuses to trigger from a bonus batch's own blocks - "this rule doesn't apply to newly
-    /// generated attacks". SUPPORTED PATHS (the <see cref="DealAutoWounds"/> doctrine): only the melee
-    /// swing chain consumes the emitted op; gate the entry on <see cref="Condition.IsMelee"/> - at any
-    /// other pipeline (shooting, impact hits, Ravage's synthetic attack) it is silently dropped.
+    /// generated attacks". SUPPORTED PATHS (the <see cref="DealAutoWounds"/> doctrine): the melee swing,
+    /// shooting and Strafing chains consume the emitted op (#499 added the ranged ones); gate the entry on
+    /// <see cref="Condition.IsMelee"/> for a melee-only rule - at any other pipeline (impact hits, Ravage's
+    /// synthetic attack) it is silently dropped.
     /// </summary>
     public sealed record AddBonusAttack(int OnRollValue = 1, int Count = 1)
         : CapabilityEffect<IHasUnmodifiedSaveRolls>
@@ -358,6 +361,33 @@ public abstract record Effect
         protected override void ApplyCore(IHasUnmodifiedSaveRolls context, List<RuleOperation> operations)
         {
             float total = context.UnmodifiedSaveRolls.At(OnRollValue) * Count;
+            if (total > 0f)
+            {
+                operations.Add(new RuleOperation.AddBonusAttacks(total));
+            }
+        }
+    }
+
+    /// <summary>
+    /// #499: each of the attacker's OWN hit dice that came up unmodified <see cref="OnRollValue"/> grants
+    /// <see cref="Count"/> follow-up attacks with the weapon that rolled it - OPR 3.6.1 Primal / Royal Warrior /
+    /// Bloodborn / Clan Warrior / Predator (Fighter, Shooter): "For each unmodified roll of 6 to hit when attacking,
+    /// this model may roll +1 attack with that weapon. This rule doesn't apply to newly generated attacks." The
+    /// hit-roll twin of <see cref="AddBonusAttack"/> (which reads the defender's block roll): the same
+    /// <see cref="RuleOperation.AddBonusAttacks"/>, the same real child batch (<c>ResolveBonusAttacksStage</c>: hit ->
+    /// save -> wound with the weapon's own rules), the same no-chaining guard. NOT <see cref="AddExtraHit"/>: these
+    /// are attacks that still have to hit, not hits. Reads <see cref="IHasUnmodifiedHitRolls.SpecialRuleHitRolls"/>,
+    /// so a fatigued melee swing's 6s earn nothing (#418). The Enhanced variants add the 5s with a second entry gated
+    /// on <see cref="Condition.UnmodifiedRollHits"/>. SUPPORTED PATHS: shooting, melee swings (strike-backs
+    /// included) and Strafing; a one-shot synthetic attack (Takedown) and spell hits drop the op.
+    /// JSON <c>{"kind": "addBonusAttackOnHit", "onRollValue": 6, "count": 1}</c>.
+    /// </summary>
+    public sealed record AddBonusAttackOnHit(int OnRollValue = 6, int Count = 1)
+        : CapabilityEffect<IHasUnmodifiedHitRolls>
+    {
+        protected override void ApplyCore(IHasUnmodifiedHitRolls context, List<RuleOperation> operations)
+        {
+            float total = context.SpecialRuleHitRolls.At(OnRollValue) * Count;
             if (total > 0f)
             {
                 operations.Add(new RuleOperation.AddBonusAttacks(total));

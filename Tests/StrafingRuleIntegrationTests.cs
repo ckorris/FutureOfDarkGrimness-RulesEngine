@@ -176,6 +176,26 @@ namespace FDG.Tests
                 "halving the weapon's Attacks halves the strafe - a fixed hit count could not tell them apart");
         }
 
+        // #499: the strafe is an attack with that weapon, so its own 6s to hit earn a Primal carrier follow-up attacks,
+        // rolled by ResolveBonusAttacksStage before the strafe's morale check. A2 at 4+: 1.0 hits, 0.5 wounds; the 2/6
+        // natural 6s earn 0.333 attacks -> 0.1667 hits -> 0.0833 wounds more.
+        [Test]
+        public async Task Stage_TheStrafesOwnSixes_EarnFollowUpAttacks()
+        {
+            var requester = new StrafeRequester(accept: true);
+            var ctx = new WoundTestContext(_store, requester, new ProbabilisticDiceRoller());
+
+            DataBinding<UnitData> mover = MakeUnit(_mover, "Bikers", Bombs(attacks: 2), new Position(0f, 0f));
+            SpecialRuleDefinition primal = BonusAttackOnHitDefinitions.Attacking();
+            mover.GetValue().AttachRuleDefinition(new ResolvedRule(primal.Name, primal));
+            DataBinding<UnitData> grunts = MakeUnit(_foe, "Grunts", null, FiveInAColumn(5f));
+
+            await RunStrafe(ctx, mover, new Position(10f, 0f));
+
+            Assert.That(5f - grunts.GetValue().RemainingWounds, Is.EqualTo(0.5f + 0.5f / 6f).Within(0.0001f),
+                "the base strafe's 0.5 wounds plus the follow-up batch's 0.0833");
+        }
+
         // "As if it was shooting" means the weapon's own rules fold through the shared shooting hooks. Blast
         // is the corpus's own answer: 9 of the 12 references sit on a Blast bomb.
         [Test]

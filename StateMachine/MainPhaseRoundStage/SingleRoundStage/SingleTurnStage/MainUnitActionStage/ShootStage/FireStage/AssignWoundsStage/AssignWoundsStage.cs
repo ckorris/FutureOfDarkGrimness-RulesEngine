@@ -139,7 +139,7 @@ namespace FDG.Stages
 
             // #376 Bloodthirsty Fighter (bonus attacks): "each unmodified 1 to block earns a follow-up
             // attack with this weapon" also rides the save-complete queue. Fold the sum and post it for
-            // ResolveBonusMeleeAttacksStage (melee swing chain only; other pipelines drop it, the
+            // ResolveBonusAttacksStage (melee swing chain only; other pipelines drop it, the
             // DealAutoWounds doctrine). Never posted for a bonus batch itself - no chaining.
             BonusAttackSink bonusAttacks = new BonusAttackSink();
             bonusAttacks.ApplyFrom(saveCompleteOperations);

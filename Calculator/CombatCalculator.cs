@@ -256,6 +256,18 @@ namespace FDG.Calculator
             await RunStage(new AssignWoundsStage<ICombatMetadata>(context, layer), metadata);
             await RunStage(new ApplyWoundsStage<ICombatMetadata>(context, layer), metadata);
 
+            // #376 / #499: the follow-up attacks the batch earned (Bloodthirsty's block-roll 1s; Primal / Royal
+            // Warrior's own 6s to hit), run through the engine's own child batch exactly as the swing and fire
+            // chains do. Their wounds are part of `dealt` below; the hit and save rows describe the base batch.
+            float followUps = ResolveBonusAttacksStage.EarnedAttacks(metadata);
+            if (followUps > 0f)
+            {
+                var bonusStage = new ResolveBonusAttacksStage(context, layer);
+                bonusStage.OnBonusAttacksResolved.Bind("done");
+                await bonusStage.Enter(metadata);
+                volleyNotes.Add($"Wounds include {followUps:0.##} follow-up attack(s) rolled with the same weapon.");
+            }
+
             metadata.QueryForResult(out DetermineHitRollResults hitRoll);
             metadata.QueryForResult(out RollToHitResults toHit);
             metadata.QueryForResult(out DetermineSaveRollNeededResults saveNeeded);

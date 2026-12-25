@@ -247,7 +247,7 @@ namespace FDG.Tests
         // --- Extra-hit / multiplier rules -----------------------------------------------------------
 
         // #376 Bloodthirsty: the follow-up batch earned by block-roll 1s. The engine runs it as a real
-        // child batch after the base swing (ResolveBonusMeleeAttacksStage); the estimate prices it
+        // child batch after the base swing (ResolveBonusAttacksStage); the estimate prices it
         // first-order inside EstimateVolley. Under the probabilistic roller both are pure expectations,
         // so for a plain weapon they must agree. Engine total is measured on the defender's ledger,
         // since the bonus batch's wounds land in the child chain's own assign/apply pass.
@@ -275,7 +275,7 @@ namespace FDG.Tests
             await RunStage(new RollToSaveStage<ICombatMetadata>(_ctx, new NoOpLayer<ICombatMetadata>()), metadata);
             await RunStage(new AssignWoundsStage<ICombatMetadata>(_ctx, new NoOpLayer<ICombatMetadata>()), metadata);
             await RunStage(new ApplyWoundsStage<ICombatMetadata>(_ctx, new NoOpLayer<ICombatMetadata>()), metadata);
-            var bonusStage = new ResolveBonusMeleeAttacksStage(_ctx, new NoOpLayer<ICombatMetadata>());
+            var bonusStage = new ResolveBonusAttacksStage(_ctx, new NoOpLayer<ICombatMetadata>());
             bonusStage.OnBonusAttacksResolved.Bind("done");
             await bonusStage.Enter(metadata);
             float engineWounds = start - defender.RemainingWounds();
@@ -367,8 +367,10 @@ namespace FDG.Tests
                 isMelee: true, isCharging: false); // gate closed: no extra hits
         }
 
-        // #433: Enhanced Bloodborn's extra hit on a SUCCESSFUL natural 5 reads the hit threshold the AI threads onto its
-        // mirrored hit context - at 4+ the 5s pay out, under Fatigue (6s only, and they don't count) nothing does.
+        // #433: Enhanced Bloodborn's follow-up attack on a SUCCESSFUL natural 5 reads the hit threshold the AI threads onto
+        // its mirrored hit context - at 4+ the 5s pay out, under Fatigue (6s only, and they don't count) nothing does.
+        // #499: the 5s and 6s earn ATTACKS, rolled by the engine's ResolveBonusAttacksStage and priced first-order by the
+        // estimate, so the engine side here runs the whole chain including that stage.
         [Test]
         public async Task EnhancedBloodborn_SuccessfulFives_MatchesEngine()
         {
@@ -378,16 +380,16 @@ namespace FDG.Tests
                 new[]
                 {
                     new HookEntry(EHookID.Shooting_OnHitRollComplete, new Condition.UnmodifiedRollEquals(6),
-                        new Effect.AddExtraHit(6, 1), ELifetime.ThisAttack),
+                        new Effect.AddBonusAttackOnHit(6, 1), ELifetime.ThisAttack),
                 },
                 System.Array.Empty<ActivatedAbility>()));
             AttachUnitRule(attacker, "Enhanced Bloodborn", Enhanced36Definitions.HitsOnFive());
-            var defender = MakeUnit(3, null, atX: 1f);
+            var defender = MakeUnit(10, null, atX: 1f);
 
-            await AssertVolleyPinned(attacker, defender, blade, weaponCount: 3, isMelee: true, isCharging: true);
+            await AssertVolleyWithFollowUpsPinned(attacker, defender, blade, weaponCount: 3, isMelee: true, isCharging: true);
 
             attacker.GetValue().Tokens.AddToken(new Token(TokenType.Fatigued, 1, new TokenClearTrigger.RoundEnd()));
-            await AssertVolleyPinned(attacker, defender, blade, weaponCount: 3, isMelee: true, isCharging: true);
+            await AssertVolleyWithFollowUpsPinned(attacker, defender, blade, weaponCount: 3, isMelee: true, isCharging: true);
         }
 
         // #423 Parry(X): the defender's hit-ignore roll between the hits and the saves. The estimate folds the stage's own
@@ -1206,6 +1208,40 @@ namespace FDG.Tests
 
             float tolerance = Math.Max(0.05f, 0.02f * engineWounds);
             Assert.That(estimateCapped, Is.EqualTo(engineWounds).Within(tolerance),
+                $"CombatMath diverged from the engine (notes: {string.Join("; ", notes)})");
+        }
+
+        // #499: the same pin with the engine side run to the end of the chain - wounds APPLIED, then the follow-up
+        // batch (ResolveBonusAttacksStage) - so the estimate's first-order follow-up pricing is held to what lands.
+        // The defender must be big enough to survive both batches (the estimate is not capped here).
+        private async Task AssertVolleyWithFollowUpsPinned(DataBinding<UnitData> attacker, DataBinding<UnitData> defender,
+            Weapon weapon, int weaponCount, bool isMelee = false, bool isCharging = false)
+        {
+            float distance = Distance(attacker, defender);
+            float start = defender.RemainingWounds();
+
+            var metadata = new CombatMetadata(_ctx, attacker, defender, weapon, weaponCount,
+                attackerMoved: false, isMelee: isMelee, isCharging: isCharging);
+            metadata.AddResult(new CoverCheckResults(0));
+            await RunStage(new DetermineHitRollStage<ICombatMetadata>(_ctx, new NoOpLayer<ICombatMetadata>()), metadata);
+            await RunStage(new RollToHitStage<ICombatMetadata>(_ctx, new NoOpLayer<ICombatMetadata>()), metadata);
+            await RunStage(new ParryHitsStage<ICombatMetadata>(_ctx, new NoOpLayer<ICombatMetadata>()), metadata);
+            await RunStage(new DetermineSaveRollsNeededStage<ICombatMetadata>(_ctx, new NoOpLayer<ICombatMetadata>()), metadata);
+            await RunStage(new RollToSaveStage<ICombatMetadata>(_ctx, new NoOpLayer<ICombatMetadata>()), metadata);
+            await RunStage(new AssignWoundsStage<ICombatMetadata>(_ctx, new NoOpLayer<ICombatMetadata>()), metadata);
+            await RunStage(new ApplyWoundsStage<ICombatMetadata>(_ctx, new NoOpLayer<ICombatMetadata>()), metadata);
+            var bonusStage = new ResolveBonusAttacksStage(_ctx, new NoOpLayer<ICombatMetadata>());
+            bonusStage.OnBonusAttacksResolved.Bind("done");
+            await bonusStage.Enter(metadata);
+            float engineWounds = start - defender.RemainingWounds();
+            Assert.That(defender.RemainingWounds(), Is.GreaterThan(0f), "pick a defender that survives - the pin is uncapped");
+
+            var notes = new List<string>();
+            float estimate = CombatMath.EstimateVolley(_ctx.RuleEvaluator, attacker, defender, weapon, weaponCount,
+                new AttackContext(distance, false, false, isMelee, isCharging), notes);
+
+            float tolerance = Math.Max(0.05f, 0.02f * engineWounds);
+            Assert.That(estimate, Is.EqualTo(engineWounds).Within(tolerance),
                 $"CombatMath diverged from the engine (notes: {string.Join("; ", notes)})");
         }
 

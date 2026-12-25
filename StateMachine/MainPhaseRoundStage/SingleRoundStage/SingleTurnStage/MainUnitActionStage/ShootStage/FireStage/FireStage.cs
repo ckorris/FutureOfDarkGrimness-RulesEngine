@@ -42,6 +42,10 @@ namespace FDG.Stages
                 // Transport spillout (#035 slice E) is no longer a stage here — ApplyWoundsStage's
                 // UnitDestructionNotifier call runs it for every destruction path (#169).
                 .AddChild(new ApplyWoundsStage<ICombatMetadata>(GameContext, this), out var applyWounds)
+                // #499 Primal / Royal Warrior: after the wounds land, roll the follow-up attacks the volley's own
+                // unmodified 6s to hit earned (a real child batch, no chaining). A no-op for every volley that
+                // earned none.
+                .AddChild(new ResolveBonusAttacksStage(GameContext, this), out var bonusAttacks)
                 .AddSibling(nameof(OnFinishedFiring), OnFinishedFiring, out string finishedFiringName)
                 .Build();
 
@@ -57,8 +61,9 @@ namespace FDG.Stages
                 .BindNextStage(determineSaveRollNeeded)
                 .BindNextStage(rollToSave)
                 .BindNextStage(assignWounds)
-                .BindNextStage(applyWounds)
-                .BindToEvent(finishedFiringName);
+                .BindNextStage(applyWounds);
+            applyWounds.NextStage.Bind(bonusAttacks);
+            bonusAttacks.OnBonusAttacksResolved.Bind(finishedFiringName);
 
             return dictionary;
         }

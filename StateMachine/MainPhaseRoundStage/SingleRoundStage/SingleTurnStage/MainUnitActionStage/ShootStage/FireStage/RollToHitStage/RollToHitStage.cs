@@ -126,7 +126,7 @@ namespace FDG.Stages
             // Show the natural to-hit roll (the synthetic extra-hits below aren't dice), enriched with
             // the #245 glance metadata: who is rolling at whom, how the threshold came to be (chips
             // composed in DetermineHitRollStage), and which face-triggered rules fired on it.
-            List<string> procTags = ComposeProcTags(named);
+            List<string> procTags = ComposeProcTags(named, metaData.IsBonusAttack);
             await GameContext.Presenter.Present(
                 DiceRolledBeat.From(rollToHitResults, hitRollNeeded, GameContext.Settings.RandomnessType,
                     HitBeatLabel(metaData.WeaponType),
@@ -157,6 +157,19 @@ namespace FDG.Stages
                 results.SuccessfulHitList.Add(new SuccessfulHitInfo(
                     SyntheticHits(hitInjection.TotalExtraHits, rollToHitResults), 0,
                     new HitGroupSource(EHitSourceKind.ExtraHits, ExtraHitRuleNames(named), hitInjection.TotalExtraHits)));
+            }
+
+            // #499 Primal / Royal Warrior / Predator: "for each unmodified roll of 6 to hit ... this model may roll +1
+            // attack with that weapon". Attacks, not hits: counted here, where the unmodified histogram is in hand, and
+            // CARRIED to ResolveBonusAttacksStage, which rolls them as a real child batch once this batch's wounds
+            // have landed. Never for a batch that is itself a bonus batch - "this rule doesn't apply to newly
+            // generated attacks".
+            if (!metaData.IsBonusAttack)
+            {
+                BonusAttackSink bonusAttacks = new BonusAttackSink();
+                bonusAttacks.ApplyFrom(operations);
+                // The live evaluation above already narrated it ("X's Primal grants N follow-up attack(s) ...").
+                results.BonusAttacks = bonusAttacks.TotalBonusAttacks;
             }
 
             // #042 hit-multiplier rules (Blast) fire at the same hook but resolve "after other rules":
@@ -247,7 +260,8 @@ namespace FDG.Stages
         // Extra hits (Furious/Surge/Relentless) trigger on the top face; per-hit AP (Rending/Crack)
         // names its own face. The front-end highlights top-face successes when any chip is present.
         // Internal for tests.
-        internal static List<string> ComposeProcTags(IReadOnlyList<(RuleOperation Op, string RuleName)> named)
+        internal static List<string> ComposeProcTags(IReadOnlyList<(RuleOperation Op, string RuleName)> named,
+            bool isBonusAttack = false)
         {
             List<string> tags = new List<string>();
             foreach ((RuleOperation op, string ruleName) in named)
@@ -256,6 +270,12 @@ namespace FDG.Stages
                 {
                     case RuleOperation.InsertExtraHits extra when extra.Count > 0f:
                         tags.Add($"{RollTags.NameOr(ruleName, "extra hits")} +{extra.Count:0.##} on 6s");
+                        break;
+                    // #499: follow-up ATTACKS (they still have to hit), rolled after this batch resolves. A bonus
+                    // batch earns none, so its beat shows no chip.
+                    case RuleOperation.AddBonusAttacks bonus when bonus.Count > 0f && !isBonusAttack:
+                        tags.Add($"{RollTags.NameOr(ruleName, "follow-up")} +{bonus.Count:0.##} " +
+                            $"attack{(bonus.Count == 1f ? "" : "s")}");
                         break;
                     case RuleOperation.ApplyPerHitSaveModifier perHit when perHit.Delta != 0:
                         // A negative save delta raises the threshold - display as the AP it plays as.

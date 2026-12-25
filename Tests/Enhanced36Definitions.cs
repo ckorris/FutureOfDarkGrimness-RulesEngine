@@ -167,10 +167,10 @@ namespace FDG.Tests
 
         /// <summary>Enhanced Bloodborn; also Clan Warrior, Primal, Predator, Royal Warrior. "extra attacks on successful
         /// unmodified hit results of 5-6 (instead of only on 6)" - the 5 face, gated on the 5 having HIT
-        /// (Condition.UnmodifiedRollHits); the base's one-extra-hit approximation of "+1 attack" (#434 D7) inherited.</summary>
+        /// (Condition.UnmodifiedRollHits). #499: a follow-up ATTACK per face, like the base (not the extra hit of #434 D7).</summary>
         public static SpecialRuleDefinition HitsOnFive(string x = "Bloodborn") => Unit($"Enhanced {x}",
             new HookEntry(EHookID.Shooting_OnHitRollComplete, And(Has(x), new Condition.UnmodifiedRollHits(5)),
-                new Effect.AddExtraHit(OnRollValue: 5, Count: 1), ELifetime.ThisAttack));
+                new Effect.AddBonusAttackOnHit(OnRollValue: 5, Count: 1), ELifetime.ThisAttack));
 
         // --- E: the wrappers -----------------------------------------------------------------------------------------
 

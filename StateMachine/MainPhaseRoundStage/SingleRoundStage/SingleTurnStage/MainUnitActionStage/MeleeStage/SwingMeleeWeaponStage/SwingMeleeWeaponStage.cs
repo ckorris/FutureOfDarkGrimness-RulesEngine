@@ -48,10 +48,10 @@ namespace FDG.Stages
                 // Transport spillout (#035 slice E) is no longer a stage here — ApplyWoundsStage's
                 // UnitDestructionNotifier call runs it for every destruction path (#169).
                 .AddChild(new ApplyWoundsStage<ICombatMetadata>(GameContext, this), out var applyWounds)
-                // #376 Bloodthirsty Fighter: after the wounds land, roll the follow-up attacks the
-                // block-roll 1s earned (a real child batch, no chaining). A no-op for every swing that
-                // earned none.
-                .AddChild(new ResolveBonusMeleeAttacksStage(GameContext, this), out var bonusAttacks)
+                // #376 Bloodthirsty Fighter / #499 Primal, Royal Warrior: after the wounds land, roll the
+                // follow-up attacks the block-roll 1s or the swing's own 6s to hit earned (a real child
+                // batch, no chaining). A no-op for every swing that earned none.
+                .AddChild(new ResolveBonusAttacksStage(GameContext, this), out var bonusAttacks)
                 .AddSibling(nameof(FinishedSwinging), FinishedSwinging, out string finishedSwingingEvent)
                 .Build();
 

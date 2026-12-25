@@ -482,6 +482,27 @@ namespace FDG.Tests
                 "the missing half of a melee must be stated, not silently omitted");
         }
 
+        // #499: Primal / Royal Warrior's "+1 attack with that weapon" on each natural 6 - the Calculator runs the engine's
+        // own follow-up batch, so the wounds include it and a note says so. 12 rifles at 4+ into Defense 4: 6 hits and 3
+        // wounds; the 2 natural 6s earn 2 attacks -> 1 hit -> 0.5 wounds more. The hit row stays the base volley's.
+        [Test]
+        public void FollowUpAttacksOnSixes_AreRolledAndCounted()
+        {
+            ArmyListFile plain = Army(Unit("Raptors", 12, 4, 4, Rifle(12)));
+            ArmyListFile primal = Army(Unit("Raptors", 12, 4, 4, new[] { "Primal" }, Rifle(12)));
+            primal.RuleDefinitions.Add(BonusAttackOnHitDefinitions.Attacking());
+            ArmyListFile targets = Army(Unit("Targets", 20, 4, 4));
+
+            CombatReport without = CombatCalculator.Run(plain, targets, new CombatSituation(DistanceInches: 12f));
+            CombatReport with = CombatCalculator.Run(primal, targets, new CombatSituation(DistanceInches: 12f));
+
+            Assert.That(without.ExpectedWounds, Is.EqualTo(3f).Within(Tolerance));
+            Assert.That(with.ExpectedWounds, Is.EqualTo(3.5f).Within(Tolerance));
+            Assert.That(with.Volleys.Single().ExpectedHits, Is.EqualTo(6f).Within(Tolerance), "the base volley's hits");
+            Assert.That(with.Volleys.Single().Notes, Has.Some.Contains("2 follow-up attack(s)"));
+            Assert.That(without.Volleys.Single().Notes, Has.None.Contains("follow-up"));
+        }
+
         // #442 (#432): the charge's launch distance is an input now, and it reaches the real stages - so a Ferocious
         // charger's extra hit on each natural 6 appears charging from 7" and not from 5" (or when no distance is given).
         [Test]

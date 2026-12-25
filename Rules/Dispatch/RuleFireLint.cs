@@ -348,6 +348,8 @@ public static class RuleFireLint
                     or RuleOperation.ReduceArmorPenetration
                     // #197 Hazardous: RollToHitStage sums these and wounds the attacker after the attack.
                     or RuleOperation.InflictSelfWounds
+                    // #499 Primal / Royal Warrior: RollToHitStage carries these to ResolveBonusAttacksStage.
+                    or RuleOperation.AddBonusAttacks
                     // #431 Pierce: RollToHitStage drops the positive Save deltas and flags the save stage.
                     or RuleOperation.IgnorePositiveDefenseModifiers
                     // #427 Unstoppable: the evaluator drops the ignorable AP reductions before RollToHitStage sums them.
@@ -359,7 +361,7 @@ public static class RuleFireLint
                     or RuleOperation.IgnoreSightBlockerCover,
 
             // AssignWoundsStage: the save reroll, injected wounds, the wound-ignore threshold, and
-            // the earned follow-up attacks (#376 Bloodthirsty; consumed by the melee swing chain).
+            // the earned follow-up attacks (#376 Bloodthirsty; consumed by ResolveBonusAttacksStage).
             EHookID.Shooting_OnSaveRollComplete =>
                 op is RuleOperation.ApplyReroll { Roll: ERollKind.Save }
                     or RuleOperation.InsertExtraWounds

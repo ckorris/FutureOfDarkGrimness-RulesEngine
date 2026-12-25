@@ -18,7 +18,7 @@ namespace FDG.Tests
     // #376 Bloodthirsty Fighter: "for each unmodified roll of 1 that enemies roll when blocking hits
     // from this model's weapons in melee, this model may roll +1 attack with that weapon. This rule
     // doesn't apply to newly generated attacks." Owner ruling: the follow-up is a REAL bonus batch -
-    // the full hit -> save -> wound chain with the same weapon (ResolveBonusMeleeAttacksStage inside
+    // the full hit -> save -> wound chain with the same weapon (ResolveBonusAttacksStage inside
     // the melee swing chain) - and "may" is auto-taken (extra attacks are never harmful).
     //
     // Three layers: the effect's histogram read, AssignWoundsStage's posting (and its refusal for a

@@ -286,6 +286,198 @@ namespace FDG.Tests
             Assert.That(hinder, Is.LessThanOrEqualTo(TacticianWeights.CastAssistMaxTokens));
         }
 
+        // --- #491: one-shot buffs and marks are priced by whether they will be used ---------------------
+        // Chris's 3k game, round 1: Celestial Roar ("next time" Enhanced Primal) went on a melee unit with
+        // no charge in reach, and Toxin Mist (a mark for the next friendly attacker) on an Aircraft the one
+        // shooter in range needed 5+ to hit. Neither effect expires, but spell tokens carry over too - so a
+        // cast nobody can use this round is worth little, and holding the tokens beats it.
+
+        [Test]
+        public void OneShotAttackBuff_IsWorthLittle_OnAUnitWithNoAttackThisRound()
+        {
+            UseRuleAwareEvaluator();
+            var caster = MakeUnit(_us, 1, Rifle(), 20f, 24f);
+            var shooters = MakeUnit(_us, 3, Rifle(), 22f, 30f);   // rifles reach the enemy 12" away
+            var brawlers = MakeUnit(_us, 10, Blade(), 12f, 24f);  // melee only, 20" from the enemy: no charge
+            MakeUnit(_them, 5, Blade(), 34f, 24f);
+            RuntimeSpell buff = BuffSpell("War Cry", threshold: 1, rule: "Relentless", maxTargets: 3);
+            BuildArmies(buff);
+            _planner.BeginActivation(caster);
+
+            float onShooters = SpellValuation.TargetValue(_evaluator, caster, buff, shooters, true, _tableState);
+            float onBrawlers = SpellValuation.TargetValue(_evaluator, caster, buff, brawlers, true, _tableState);
+            float flatOnBrawlers = SpellValuation.TargetValue(_evaluator, caster, buff, brawlers, true);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(onBrawlers, Is.EqualTo(
+                    flatOnBrawlers * TacticianWeights.CastNoUseThisRoundFraction).Within(1e-5f),
+                    "no weapon in reach and no charge in reach: only the floor share of the flat value");
+                Assert.That(onShooters, Is.GreaterThan(onBrawlers),
+                    "the unit that can use it now outranks the bigger unit that cannot");
+            });
+
+            Assert.That(_planner.TryChooseSpellTarget("Choose target for War Cry (1 of up to 3)",
+                OptionsFor(brawlers, shooters), out DataBinding<UnitData>? pick), Is.True);
+            Assert.That(pick!.Reference, Is.EqualTo(shooters.Reference));
+        }
+
+        [Test]
+        public void OneShotAttackBuff_IsWorthLittle_OnAUnitThatAlreadyActivated_ButNotOnTheCaster()
+        {
+            UseRuleAwareEvaluator();
+            var caster = MakeUnit(_us, 1, Rifle(), 20f, 24f);
+            var done = MakeUnit(_us, 3, Rifle(), 22f, 30f);
+            MakeUnit(_them, 5, Blade(), 34f, 24f);
+            RuntimeSpell buff = BuffSpell("War Cry", threshold: 1, rule: "Relentless", maxTargets: 3);
+            BuildArmies(buff);
+            foreach (DataBinding<UnitData> unit in new[] { caster, done })
+                unit.GetValue().Tokens.AddToken(new Token(
+                    TokenType.ActivatedThisRound, 1, new TokenClearTrigger.RoundEnd()));
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(SpellValuation.UseThisRoundFactor(_evaluator, _tableState, caster, buff, done, true),
+                    Is.EqualTo(TacticianWeights.CastNoUseThisRoundFraction), "its attack this round is spent");
+                Assert.That(SpellValuation.UseThisRoundFactor(_evaluator, _tableState, caster, buff, caster, true),
+                    Is.EqualTo(1f), "the caster is mid-activation and can still shoot");
+            });
+        }
+
+        // The buff has to improve an attack the unit can actually make: Furious (extra hits when CHARGING)
+        // does nothing for riflemen who can only shoot, and everything for the brawlers once a charge is on.
+        [Test]
+        public void OneShotAttackBuff_MustMatchTheAttackTheUnitCanMake()
+        {
+            UseRuleAwareEvaluator();
+            var caster = MakeUnit(_us, 1, Rifle(), 4f, 4f);
+            var shooters = MakeUnit(_us, 3, Rifle(), 22f, 30f);   // 12" out: shots only, no charge
+            var brawlers = MakeUnit(_us, 4, Blade(), 26f, 24f);   // 8" out: a charge is on
+            // Big enough that neither attack already wipes it out - a buff on overkill adds nothing.
+            MakeUnit(_them, 20, Blade(), 34f, 24f);
+            RuntimeSpell chargeBuff = BuffSpell("Battle Rage", threshold: 1, rule: "Furious", maxTargets: 2);
+            BuildArmies(chargeBuff);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(SpellValuation.UseThisRoundFactor(_evaluator, _tableState, caster, chargeBuff, shooters, true),
+                    Is.EqualTo(TacticianWeights.CastNoUseThisRoundFraction), "a charge buff on a unit that will only shoot");
+                Assert.That(SpellValuation.UseThisRoundFactor(_evaluator, _tableState, caster, chargeBuff, brawlers, true),
+                    Is.EqualTo(1f), "the same buff on a unit with a charge in reach");
+            });
+        }
+
+        // Only a buff the bearer uses BY ATTACKING is tied to having an attack: a defensive grant (Stealth -
+        // the bearer is the one shot at) keeps the flat value wherever the unit stands.
+        [Test]
+        public void OneShotDefensiveBuff_KeepsTheFlatValue()
+        {
+            UseRuleAwareEvaluator();
+            var caster = MakeUnit(_us, 1, Rifle(), 20f, 24f);
+            var brawlers = MakeUnit(_us, 10, Blade(), 12f, 24f);
+            MakeUnit(_them, 5, Blade(), 34f, 24f);
+            RuntimeSpell ward = BuffSpell("Shroud", threshold: 1, rule: "Stealth", maxTargets: 1);
+            BuildArmies(ward);
+
+            Assert.That(SpellValuation.UseThisRoundFactor(_evaluator, _tableState, caster, ward, brawlers, true),
+                Is.EqualTo(1f));
+        }
+
+        [Test]
+        public void Mark_IsWorthLittle_OnATargetNoFriendlyCanAttackThisRound()
+        {
+            UseRuleAwareEvaluator();
+            var caster = MakeUnit(_us, 1, Blade(), 20f, 24f);           // no gun, and 15" short of a charge
+            MakeUnit(_us, 5, Rifle(), 4f, 60f);                          // the army's guns: far out of reach
+            var inReachOfNobody = MakeUnit(_them, 10, Blade(), 36f, 24f);
+            RuntimeSpell mark = MarkSpell("Hex", threshold: 1, rule: "Furious");
+            BuildArmies(mark);
+            _planner.BeginActivation(caster);
+
+            Assert.That(SpellValuation.UseThisRoundFactor(_evaluator, _tableState, caster, mark, inReachOfNobody, false),
+                Is.EqualTo(TacticianWeights.CastNoUseThisRoundFraction));
+            Assert.That(_planner.ChooseAction(CastableActions), Is.Not.EqualTo(ChooseActionStage.CAST_CHOICE_NAME),
+                "nothing worth casting: the token is held, not burned on a mark nobody can claim");
+        }
+
+        // The mark is claimed by the FIRST friendly attack, so it is worth what that attack is worth: a
+        // single rifle plinking a ten-model unit earns a sliver, a firing line earns the lot.
+        [Test]
+        public void Mark_ScalesWithTheBestAttackThatCanStillBeMadeIntoIt()
+        {
+            UseRuleAwareEvaluator();
+            var caster = MakeUnit(_us, 1, Blade(), 4f, 4f);
+            var lonePlinker = MakeUnit(_us, 1, Rifle(), 20f, 24f);
+            var plinked = MakeUnit(_them, 10, Blade(), 36f, 24f);
+            var firingLine = MakeUnit(_us, 10, Rifle(), 20f, 60f);
+            var raked = MakeUnit(_them, 2, Blade(), 36f, 60f);
+            RuntimeSpell mark = MarkSpell("Hex", threshold: 1, rule: "Furious");
+            BuildArmies(mark);
+
+            float weak = SpellValuation.UseThisRoundFactor(_evaluator, _tableState, caster, mark, plinked, false);
+            float strong = SpellValuation.UseThisRoundFactor(_evaluator, _tableState, caster, mark, raked, false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(weak, Is.GreaterThan(TacticianWeights.CastNoUseThisRoundFraction).And.LessThan(0.5f),
+                    $"one rifle into ten models ({lonePlinker.GetValue().Name}): a real but small share");
+                Assert.That(strong, Is.EqualTo(1f),
+                    $"ten rifles into two models ({firingLine.GetValue().Name}): the whole flat value");
+            });
+        }
+
+        // Same pricing, no activation left to claim it: a shooter that already activated cannot exploit a mark.
+        [Test]
+        public void Mark_IgnoresFriendliesThatAlreadyActivated()
+        {
+            UseRuleAwareEvaluator();
+            var caster = MakeUnit(_us, 1, Blade(), 4f, 4f);
+            var firingLine = MakeUnit(_us, 10, Rifle(), 20f, 24f);
+            var target = MakeUnit(_them, 2, Blade(), 36f, 24f);
+            RuntimeSpell mark = MarkSpell("Hex", threshold: 1, rule: "Furious");
+            BuildArmies(mark);
+            firingLine.GetValue().Tokens.AddToken(new Token(
+                TokenType.ActivatedThisRound, 1, new TokenClearTrigger.RoundEnd()));
+
+            Assert.That(SpellValuation.UseThisRoundFactor(_evaluator, _tableState, caster, mark, target, false),
+                Is.EqualTo(TacticianWeights.CastNoUseThisRoundFraction));
+        }
+
+        [TestCase(60f, false, TestName = "ChooseAction_HoldsTokens_WhenTheOnlyBuffTargetCannotAttackThisRound")]
+        [TestCase(34f, true, TestName = "ChooseAction_CastsTheBuff_WhenItsTargetCanAttackThisRound")]
+        public void ChooseAction_CastsAOneShotBuff_OnlyWhenItWillBeUsed(float enemyX, bool expectCast)
+        {
+            UseRuleAwareEvaluator();
+            // Ten models, so the flat value of buffing the unit clearly pays for one token when it counts.
+            var caster = MakeUnit(_us, 10, Rifle(), 20f, 24f);
+            GiveTokens(caster, 3);
+            MakeUnit(_them, 5, Blade(), enemyX, 24f);
+            BuildArmies(BuffSpell("War Cry", threshold: 1, rule: "Relentless", maxTargets: 1));
+            _planner.BeginActivation(caster);
+
+            Assert.That(_planner.ChooseAction(CastableActions) == ChooseActionStage.CAST_CHOICE_NAME,
+                Is.EqualTo(expectCast));
+        }
+
+        // The granted rule has to be LOOKED UP to know it is used by attacking - the game's Tactician
+        // evaluator carries a resolver (TacticianRuleLookup); the fixture's default one is bare.
+        private void UseRuleAwareEvaluator()
+        {
+            _evaluator = new RuleEvaluator(new ProbabilisticDiceRoller(),
+                ruleResolver: CoreRuleCatalog.CreateResolver());
+            _planner = new TacticianPlanner(_tableState, _evaluator);
+        }
+
+        private static RuntimeSpell BuffSpell(string name, int threshold, string rule, int maxTargets) =>
+            new RuntimeSpell(new SpellDefinition(name, threshold,
+                new TargetSelector(18f, 1, maxTargets, ETargetAffinity.Friend, RequireLineOfSight: false),
+                new Effect.AddRule(rule, ELifetime.NextTrigger)), Array.Empty<ResolvedRule>());
+
+        private static RuntimeSpell MarkSpell(string name, int threshold, string rule) =>
+            new RuntimeSpell(new SpellDefinition(name, threshold,
+                new TargetSelector(18f, 1, 1, ETargetAffinity.Foe, RequireLineOfSight: false),
+                new Effect.MarkTarget(rule)), Array.Empty<ResolvedRule>());
+
         private static SpecialRuleDefinition SpellConduit() => new("Spell Conduit",
             new[]
             {

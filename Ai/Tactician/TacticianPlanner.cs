@@ -1007,7 +1007,7 @@ namespace FDG.Ai.Tactician
                 bool friendly = SpellValuation.IsFriendlyTo(
                     _tableState, us, option.Option.GetValue().PlayerID);
                 float value = SpellValuation.TargetValue(
-                    _evaluator, _activeUnit, spell, option.Option, friendly);
+                    _evaluator, _activeUnit, spell, option.Option, friendly, _tableState);
                 if (best == null || value > bestValue)
                 {
                     bestValue = value;

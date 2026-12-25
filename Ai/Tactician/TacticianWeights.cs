@@ -323,6 +323,14 @@ namespace FDG.Ai.Tactician
         // documented A5 placeholder; anticipatory buff valuation arrives with Phase C's evaluator.
         public static float CastEffectStaticFraction = 0.2f;
         public static float CastTokenValue = 0.02f;
+        // #491: a one-shot attack buff on a unit that cannot attack this round, or a mark on a target
+        // nobody can attack this round, keeps only this share of the flat fraction. Not zero - the
+        // effect waits for its trigger, so it is still a free extra target of a cast worth making -
+        // but small enough that such targets alone never pay for the tokens (which carry over).
+        public static float CastNoUseThisRoundFraction = 0.02f;
+        // #491: a mark earns the whole flat fraction when the best friendly attack still to come this
+        // round is expected to remove this share of the marked unit, and proportionally less below it.
+        public static float CastMarkFullValueKillFraction = 0.25f;
         // Assist (#103): one token shifts the caster's 4+ one face = 1/6 of the spell's value,
         // boosting a friend or denying an enemy alike (the solo bot always declines). Spend while
         // that beats the token cost, capped per request so one cast never drains a whole pool.

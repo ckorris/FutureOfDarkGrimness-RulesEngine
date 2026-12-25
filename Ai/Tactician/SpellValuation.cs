@@ -100,8 +100,12 @@ namespace FDG.Ai.Tactician
         /// (fraction of the unit killed x UnitValue / 100). Damage into a friendly target prices
         /// NEGATIVE; any non-damage effect prices the static placeholder fraction of the target.
         /// </summary>
+        /// <para>#491: with a <paramref name="tableState"/> a one-shot attack buff and a target mark are scaled by
+        /// whether they will be USED (<see cref="UseThisRoundFactor"/>); without one (callers that only hold the
+        /// two units) the flat placeholder stands.</para>
         public static float TargetValue(RuleEvaluator evaluator, DataBinding<UnitData> caster,
-            RuntimeSpell spell, DataBinding<UnitData> target, bool targetIsFriendlyToCaster)
+            RuntimeSpell spell, DataBinding<UnitData> target, bool targetIsFriendlyToCaster,
+            ITableState? tableState = null)
         {
             UnitData unit = target.GetValue();
             if (spell.Effect is Effect.DealHits)
@@ -117,7 +121,168 @@ namespace FDG.Ai.Tactician
             if (OnlyMovesTheTarget(spell.Effect)
                 && !Rules.Dispatch.CapabilityRuleQueries.CanBeMoved(unit, evaluator))
                 return 0f;
-            return TacticianWeights.CastEffectStaticFraction * TacticalAnalysis.UnitValue(unit) / 100f;
+            float placeholder = TacticianWeights.CastEffectStaticFraction * TacticalAnalysis.UnitValue(unit) / 100f;
+            return tableState == null
+                ? placeholder
+                : placeholder * UseThisRoundFactor(evaluator, tableState, caster, spell, target, targetIsFriendlyToCaster);
+        }
+
+        // --- #491: will the effect be used? -----------------------------------------------------------
+        // "Next time" grants and marks do not expire - they wait for their trigger - but spell tokens
+        // carry over too, so a cast nobody can use this round is at best an early payment and at worst
+        // (the bearer dies first, a better target shows up) a wasted one. Chris's 3k game: Enhanced Primal
+        // on a melee unit with no charge in reach, and Bane marked on an Aircraft the one shooter in
+        // range needed 5+ to hit.
+
+        /// <summary>
+        /// The share of the flat placeholder a non-damage effect keeps on this target. A one-shot ATTACK
+        /// buff on a friendly unit keeps it all when that unit can make an attack this round that the granted
+        /// rule improves, and <see cref="TacticianWeights.CastNoUseThisRoundFraction"/> otherwise. A mark on an enemy scales
+        /// with the best attack any friendly unit can still make into it this round (the first friendly
+        /// attack claims the mark): the full placeholder at
+        /// <see cref="TacticianWeights.CastMarkFullValueKillFraction"/> of the target expected removed,
+        /// proportionally less below that, down to the same floor. Everything else: 1.
+        /// </summary>
+        public static float UseThisRoundFactor(RuleEvaluator evaluator, ITableState tableState,
+            DataBinding<UnitData> caster, RuntimeSpell spell, DataBinding<UnitData> target,
+            bool targetIsFriendlyToCaster)
+        {
+            float floor = TacticianWeights.CastNoUseThisRoundFraction;
+            switch (spell.Effect)
+            {
+                case Effect.AddRule { Scope: ELifetime.NextTrigger } grant
+                    when targetIsFriendlyToCaster && TryGetAttackSideRule(evaluator, grant.RuleName, out ResolvedRule rule):
+                {
+                    foreach (DataBinding<UnitData> enemy in LivingOnTable(tableState))
+                    {
+                        if (IsFriendlyTo(tableState, target.GetValue().PlayerID, enemy.GetValue().PlayerID)) continue;
+                        EAttackReach reach = AttackReach(evaluator, tableState, caster, target, enemy);
+                        if (reach != EAttackReach.None && ImprovesAttack(evaluator, target, enemy, reach, rule))
+                            return 1f;
+                    }
+                    return floor;
+                }
+                case Effect.MarkTarget when !targetIsFriendlyToCaster:
+                {
+                    UnitData marked = target.GetValue();
+                    PlayerID us = caster.GetValue().PlayerID;
+                    float best = 0f;
+                    foreach (DataBinding<UnitData> friend in LivingOnTable(tableState))
+                    {
+                        if (!IsFriendlyTo(tableState, us, friend.GetValue().PlayerID)) continue;
+                        EAttackReach reach = AttackReach(evaluator, tableState, caster, friend, target);
+                        if (reach == EAttackReach.None) continue;
+                        float wounds = ExpectedAttackWounds(evaluator, friend, target, reach, null);
+                        best = Math.Max(best, Math.Min(1f, wounds / Math.Max(1f, marked.RemainingWounds)));
+                    }
+                    return Math.Clamp(best / TacticianWeights.CastMarkFullValueKillFraction, floor, 1f);
+                }
+                default:
+                    return 1f;
+            }
+        }
+
+        [Flags]
+        private enum EAttackReach { None = 0, Shoot = 1, Charge = 2 }
+
+        // How <paramref name="attacker"/> could still attack <paramref name="enemy"/> this round: a ranged weapon
+        // that reaches after an Advance, a charge that reaches (never onto an Aircraft, #488). A unit that has
+        // already activated attacks no more this round - except the caster, whose activation this is. Line of
+        // sight is not asked: where the unit ends its move is not known yet.
+        private static EAttackReach AttackReach(RuleEvaluator evaluator, ITableState tableState,
+            DataBinding<UnitData> caster, DataBinding<UnitData> attacker, DataBinding<UnitData> enemy)
+        {
+            UnitData unit = attacker.GetValue();
+            UnitData foe = enemy.GetValue();
+            if (unit.Tokens.HasToken(TokenType.ActivatedThisRound) && !attacker.Reference.Equals(caster.Reference))
+                return EAttackReach.None;
+
+            IReadOnlyList<ITerrain> terrain = TacticalAnalysis.TerrainOf(tableState);
+            float distance = UnitCompareUtilities.MinDistanceBetweenUnits(unit, foe, out _, out _,
+                includeVertical: true);
+            EAttackReach reach = EAttackReach.None;
+            float range = TacticalAnalysis.MaxWeaponRange(unit, foe, evaluator);
+            if (range > 0f && range + TacticalAnalysis.AdvanceDistance(unit, evaluator, terrain) >= distance)
+                reach |= EAttackReach.Shoot;
+            if (ChargeContactRules.CanFightInMelee(unit) && TacticalAnalysis.MayCharge(unit, evaluator)
+                && !AircraftRules.IsAircraft(foe)
+                && TacticalAnalysis.ChargeDistanceAgainst(unit, foe, evaluator, terrain) >= distance)
+                reach |= EAttackReach.Charge;
+            return reach;
+        }
+
+        // The better of the attacks <paramref name="reach"/> allows, in expected wounds - priced as if the
+        // attacker also had <paramref name="withRule"/> when one is given (CombatMath's hypothetical carrier).
+        private static float ExpectedAttackWounds(RuleEvaluator evaluator, DataBinding<UnitData> attacker,
+            DataBinding<UnitData> enemy, EAttackReach reach, ResolvedRule? withRule)
+        {
+            UnitData unit = attacker.GetValue();
+            UnitData foe = enemy.GetValue();
+            float distance = UnitCompareUtilities.MinDistanceBetweenUnits(unit, foe, out _, out _,
+                includeVertical: true);
+            float wounds = 0f;
+            if (reach.HasFlag(EAttackReach.Shoot))
+            {
+                float range = TacticalAnalysis.MaxWeaponRange(unit, foe, evaluator);
+                wounds = CombatMath.EstimateShooting(evaluator, attacker, enemy, new AttackContext(
+                    Math.Max(1f, Math.Min(distance, range)), AttackerMoved: distance > range), withRule).ExpectedWounds;
+            }
+            if (reach.HasFlag(EAttackReach.Charge))
+            {
+                wounds = Math.Max(wounds, CombatMath.EstimateMelee(evaluator, attacker, enemy,
+                    chargeOriginInches: distance, hypotheticalAttackerRule: withRule).AttackerAttack.ExpectedWounds);
+            }
+            return wounds;
+        }
+
+        // Whether the granted rule would add anything to an attack the unit can make into this enemy: a
+        // charge-only rule (Furious) does nothing for a unit that can only shoot, a shooting rule nothing
+        // for one that can only charge. Shots and the charge are asked separately - the rule need only help one.
+        private static bool ImprovesAttack(RuleEvaluator evaluator, DataBinding<UnitData> attacker,
+            DataBinding<UnitData> enemy, EAttackReach reach, ResolvedRule rule)
+        {
+            const float epsilon = 1e-4f;
+            foreach (EAttackReach kind in new[] { EAttackReach.Shoot, EAttackReach.Charge })
+            {
+                if (!reach.HasFlag(kind)) continue;
+                if (ExpectedAttackWounds(evaluator, attacker, enemy, kind, rule)
+                    > ExpectedAttackWounds(evaluator, attacker, enemy, kind, null) + epsilon)
+                    return true;
+            }
+            return false;
+        }
+
+        // A rule its bearer uses by ATTACKING: some passive entry sits in the attacker's seat on a shooting
+        // or melee hook (Furious, Enhanced Primal, a +1-to-hit). Defensive grants (the bearer is the one
+        // attacked), movement grants and anything the evaluator cannot look up are not - they keep the flat
+        // placeholder.
+        private static bool TryGetAttackSideRule(RuleEvaluator evaluator, string ruleName, out ResolvedRule rule)
+        {
+            rule = null!;
+            if (evaluator.RuleResolver == null || !evaluator.RuleResolver.TryResolve(ruleName, out rule))
+                return false;
+            foreach (HookEntry entry in rule.Definition.Passive)
+            {
+                if (entry.Seat != ERuleSeat.Actor) continue;
+                string hook = entry.HookID.ToString();
+                if (hook.StartsWith("Shooting_", StringComparison.Ordinal)
+                    || hook.StartsWith("Melee_", StringComparison.Ordinal))
+                    return true;
+            }
+            return false;
+        }
+
+        private static IEnumerable<DataBinding<UnitData>> LivingOnTable(ITableState tableState)
+        {
+            foreach (IArmy army in tableState.Armies.Objects)
+            {
+                if (army is not ArmyData data) continue;
+                foreach (DataBinding<UnitData> unit in data.UnitBindings)
+                {
+                    UnitData value = unit.GetValue();
+                    if (value.GetIsAlive() && value.GetIsOnBattlefield()) yield return unit;
+                }
+            }
         }
 
         // #477: the forced-move spell shape - a bare triggered move, or one behind a Morale Test.
@@ -205,7 +370,7 @@ namespace FDG.Ai.Tactician
                         if (WithinRangeAndSight(tableState, origins[o].Unit, unit, spell.Target, seeThroughFriendlyUnits))
                             reach |= 1UL << o;
                     if (reach == 0) continue;
-                    ranked.Add((unit, TargetValue(evaluator, caster, spell, unit, friendly), reach));
+                    ranked.Add((unit, TargetValue(evaluator, caster, spell, unit, friendly, tableState), reach));
                 }
             }
             ranked.Sort((a, b) => b.Value.CompareTo(a.Value));

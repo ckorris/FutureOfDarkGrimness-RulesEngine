@@ -40,6 +40,40 @@ namespace FDG.Ai.Tactician
         }
 
         /// <summary>
+        /// The audit line for move building at one decision: how many of the unit's candidate moves the
+        /// validation ladder had to cut to under half the step asked for (<c>short</c>), how many of those
+        /// ended as a stay (<c>stay</c>), and which fault kinds the first attempt of each short one carried.
+        /// Null when the unit built no moves. Re-enumerates the candidates, so only call it when logging.
+        /// </summary>
+        public static string? AuditStalls(ITableState state, RuleEvaluator evaluator, DataBinding<UnitData> binding,
+            MacroAction? chosen, bool routeAroundUnits = true, bool refineLadder = false)
+        {
+            var runs = new List<MovementPlanner.LadderRun>();
+            MovementPlanner.LadderTrace = runs;
+            try
+            {
+                MacroActionGenerator.Enumerate(evaluator, state, binding, routeAroundUnits: routeAroundUnits,
+                    refineLadder: refineLadder);
+            }
+            finally { MovementPlanner.LadderTrace = null; }
+            if (runs.Count == 0) return null;
+
+            int shortRuns = 0, stays = 0;
+            var faults = new SortedDictionary<string, int>(StringComparer.Ordinal);
+            foreach (MovementPlanner.LadderRun run in runs)
+            {
+                if ((run.Ending != "halved" && run.Ending != "refined") || run.GotInches >= 0.5f * run.AskedInches) continue;
+                shortRuns++;
+                if (run.GotInches <= 0f) stays++;
+                string kinds = run.FirstFaults.ToString().Replace(", ", "+");
+                faults[kinds] = faults.TryGetValue(kinds, out int seen) ? seen + 1 : 1;
+            }
+            string detail = faults.Count == 0 ? "-" : string.Join(" ", faults.Select(pair => $"{pair.Key}:{pair.Value}"));
+            return $"audit stalls {binding.GetValue().Name}: ladders={runs.Count} short={shortRuns} stay={stays} " +
+                   $"chosen={chosen?.Intent.ToString() ?? "none"}/{chosen?.Feasibility.ToString() ?? "-"} faults={detail}";
+        }
+
+        /// <summary>
         /// The audit line for one last-round decision, or null when the unit has no open marker in reach:
         /// which markers were open, whether the generator offers a move that ends a body on one
         /// (<c>offered</c>), whether the chosen move does (<c>took</c>), whether the unit stands on a marker

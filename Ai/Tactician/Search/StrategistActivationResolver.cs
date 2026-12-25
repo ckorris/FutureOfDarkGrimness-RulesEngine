@@ -139,6 +139,12 @@ namespace FDG.Ai.Tactician.Search
                 {
                     _log(audit);
                 }
+                if (_log != null && unit != null
+                    && PlainCases.AuditStalls(_tableState, _planner.Evaluator, unit, macro,
+                        _options.RouteAroundUnits, _options.RefineLadder) is { } stalls)
+                {
+                    _log(stalls);
+                }
             }
             catch (Exception exception)
             {

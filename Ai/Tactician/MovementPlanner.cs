@@ -305,6 +305,23 @@ namespace FDG.Ai.Tactician
             return min;
         }
 
+        /// <summary>One run of the G3 ladder, for measurement (<see cref="LadderTrace"/>): the step asked
+        /// for, the step that validated (0 = stayed in place), what was wrong with the first attempt, and
+        /// how it ended ("first", "halved", "snake", "reaim").</summary>
+        internal readonly record struct LadderRun(float AskedInches, float GotInches,
+            MovementUtilities.EMoveFaultKinds FirstFaults, string Ending);
+
+        /// <summary>Measurement only (PlainCases.AuditStalls): when set on this thread, every ladder run
+        /// appends itself. Null in play and in the search.</summary>
+        [ThreadStatic] internal static List<LadderRun>? LadderTrace;
+
+        /// <summary>#191 Phase D: when set on this thread (by <see cref="MacroActionGenerator.Enumerate"/>,
+        /// for its duration), a ladder that had to halve then searches back up between the step that
+        /// validated and the one above it that did not (<see cref="LadderRefineSteps"/> bisections), so a
+        /// blocked move stops near the obstacle instead of at half the distance.</summary>
+        [ThreadStatic] internal static bool RefineLadder;
+        public const int LadderRefineSteps = 2;
+
         /// <summary>
         /// The G3 ladder: validate the candidate with the same MovementUtilities.ValidatePaths the stage
         /// uses (#159: lenientCoherency, matching DefinePathStage - a unit already broken by a casualty may
@@ -333,6 +350,7 @@ namespace FDG.Ai.Tactician
             List<ModelMoveEntry> candidate = candidateAt(step);
             MovementUtilities.EMoveFaultKinds errors = Faults(candidate);
             bool valid = errors == MovementUtilities.EMoveFaultKinds.None;
+            MovementUtilities.EMoveFaultKinds firstFaults = errors;
 
             int attempts = 0;
             while (!valid && attempts < MaxBackoffAttempts)
@@ -362,6 +380,7 @@ namespace FDG.Ai.Tactician
                         && Faults(snake) == MovementUtilities.EMoveFaultKinds.None)
                     {
                         global::FDG.Ai.Tactician.Search.SearchTiming.Note("plan: snake accepted");
+                        LadderTrace?.Add(new LadderRun(initialStep, step, firstFaults, "snake"));
                         return snake;
                     }
                 }
@@ -380,7 +399,12 @@ namespace FDG.Ai.Tactician
                 {
                     List<ModelMoveEntry>? reaimed = TryLateralReaim(reaimAt, step, living, candidate,
                         c => Faults(c) == MovementUtilities.EMoveFaultKinds.None);
-                    if (reaimed != null) { global::FDG.Ai.Tactician.Search.SearchTiming.Note("plan: lateral reaim accepted"); return reaimed; }
+                    if (reaimed != null)
+                    {
+                        global::FDG.Ai.Tactician.Search.SearchTiming.Note("plan: lateral reaim accepted");
+                        LadderTrace?.Add(new LadderRun(initialStep, step, firstFaults, "reaim"));
+                        return reaimed;
+                    }
                 }
 
                 step *= 0.5f;
@@ -390,6 +414,23 @@ namespace FDG.Ai.Tactician
                 errors = Faults(candidate);
                 valid = errors == MovementUtilities.EMoveFaultKinds.None;
                 attempts++;
+            }
+
+            bool refined = false;
+            if (RefineLadder && valid && attempts > 0 && step >= MinBackoffStepInches)
+            {
+                float low = step, high = 2f * step;
+                for (int i = 0; i < LadderRefineSteps; i++)
+                {
+                    float mid = 0.5f * (low + high);
+                    List<ModelMoveEntry> longer = candidateAt(mid);
+                    if (Faults(longer) == MovementUtilities.EMoveFaultKinds.None)
+                    {
+                        low = mid; candidate = longer; refined = true;
+                    }
+                    else high = mid;
+                }
+                step = low;
             }
 
             if (!valid)
@@ -405,6 +446,8 @@ namespace FDG.Ai.Tactician
             }
 
             if (global::FDG.Ai.Tactician.Search.SearchTiming.Enabled) global::FDG.Ai.Tactician.Search.SearchTiming.Note($"plan: backoff attempts={attempts} valid={valid}");
+            LadderTrace?.Add(new LadderRun(initialStep, step < MinBackoffStepInches || !valid ? 0f : step, firstFaults,
+                attempts == 0 ? "first" : refined ? "refined" : "halved"));
             return candidate;
         }
 

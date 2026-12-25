@@ -185,7 +185,7 @@ namespace FDG.Ai.Tactician.Search
                 SearchOptions treeOptions = options.Tree with
                 {
                     WorkerSeed = workerSeed, Cancellation = deadline.Token, RootNoise = options.RootNoise,
-                    Net = policy, Plan = options.Plan, RouteAroundUnits = options.RouteAroundUnits,
+                    Net = policy, Plan = options.Plan, RouteAroundUnits = options.RouteAroundUnits, RefineLadder = options.RefineLadder,
                 };
                 return Task.FromResult(SearchTree.FromRoot(boundary, treeOptions,
                     new TacticianActionSpace(treeOptions), evaluator));
@@ -526,6 +526,9 @@ namespace FDG.Ai.Tactician.Search
 
         /// <summary>#191 Phase D: move candidates re-route around enemy units standing in their lane. Off = shipped.</summary>
         public bool RouteAroundUnits { get; init; } = true;
+
+        /// <summary>#191 Phase D: a halved move searches back up toward the obstacle (<see cref="MovementPlanner.RefineLadder"/>). Off = shipped.</summary>
+        public bool RefineLadder { get; init; }
 
         public int BudgetMsFor(int rootUnits) =>
             Math.Clamp(BaseBudgetMs + BudgetMsPerRootUnit * Math.Max(0, rootUnits), BaseBudgetMs, MaxBudgetMs);

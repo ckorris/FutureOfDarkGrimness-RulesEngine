@@ -74,9 +74,10 @@ namespace FDG.Ai.Tactician
         public static List<MacroAction> Enumerate(RuleEvaluator evaluator, ITableState tableState,
             DataBinding<UnitData> unit, int candidateBudget = DefaultCandidateBudget,
             bool seeThroughFriendlyUnits = false, Func<MacroAction, float>? rank = null,
-            bool routeAroundUnits = true)
+            bool routeAroundUnits = true, bool refineLadder = false)
         {
             var __probe = global::FDG.Ai.Tactician.Search.SearchTiming.Start();
+            MovementPlanner.RefineLadder = refineLadder;
             try
             {
             UnitData self = unit.GetValue();
@@ -449,7 +450,7 @@ namespace FDG.Ai.Tactician
             if (candidates.Count > candidateBudget) candidates = DistinctPlays(candidates);
             return PruneWithDiversity(candidates, candidateBudget, rank);
             }
-            finally { global::FDG.Ai.Tactician.Search.SearchTiming.Stop(global::FDG.Ai.Tactician.Search.SearchTiming.Stage.Enumerate, __probe); }
+            finally { MovementPlanner.RefineLadder = false;  global::FDG.Ai.Tactician.Search.SearchTiming.Stop(global::FDG.Ai.Tactician.Search.SearchTiming.Stage.Enumerate, __probe); }
         }
 
         /// <summary>

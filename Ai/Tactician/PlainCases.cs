@@ -49,11 +49,12 @@ namespace FDG.Ai.Tactician
             MacroAction? chosen, bool routeAroundUnits = true, bool refineLadder = false)
         {
             var runs = new List<MovementPlanner.LadderRun>();
+            List<MacroAction> offered = new();
             MovementPlanner.LadderTrace = runs;
             try
             {
-                MacroActionGenerator.Enumerate(evaluator, state, binding, routeAroundUnits: routeAroundUnits,
-                    refineLadder: refineLadder);
+                offered = MacroActionGenerator.Enumerate(evaluator, state, binding, candidateBudget: 1000,
+                    routeAroundUnits: routeAroundUnits, refineLadder: refineLadder);
             }
             finally { MovementPlanner.LadderTrace = null; MovementPlanner.LadderTag = null; }
             if (runs.Count == 0) return null;
@@ -69,8 +70,20 @@ namespace FDG.Ai.Tactician
                 faults[kinds] = faults.TryGetValue(kinds, out int seen) ? seen + 1 : 1;
             }
             string detail = faults.Count == 0 ? "-" : string.Join(" ", faults.Select(pair => $"{pair.Key}:{pair.Value}"));
+            // Outcome per intent, before pruning: candidates graded Blocked out of those built.
+            var byIntent = new SortedDictionary<string, (int Blocked, int Total)>(StringComparer.Ordinal);
+            foreach (MacroAction action in offered)
+            {
+                if (action.Intent == EMacroIntent.Hold) continue;
+                string key = action.Intent.ToString();
+                (int blocked, int total) = byIntent.TryGetValue(key, out var seenIntent) ? seenIntent : (0, 0);
+                byIntent[key] = (blocked + (action.Feasibility == EFeasibility.Blocked ? 1 : 0), total + 1);
+            }
+            string outcome = byIntent.Count == 0 ? "-"
+                : string.Join(",", byIntent.Select(pair => $"{pair.Key}:{pair.Value.Blocked}/{pair.Value.Total}"));
             return $"audit stalls {binding.GetValue().Name}: ladders={runs.Count} short={shortRuns} stay={stays} " +
-                   $"chosen={chosen?.Intent.ToString() ?? "none"}/{chosen?.Feasibility.ToString() ?? "-"} faults={detail}";
+                   $"chosen={chosen?.Intent.ToString() ?? "none"}/{chosen?.Feasibility.ToString() ?? "-"} " +
+                   $"blocked={outcome} faults={detail}";
         }
 
         /// <summary>

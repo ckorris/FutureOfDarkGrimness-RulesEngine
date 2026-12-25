@@ -102,7 +102,9 @@ namespace FDG.Ai.Tactician
         /// </summary>
         /// <para>#491: with a <paramref name="tableState"/> a one-shot attack buff and a target mark are scaled by
         /// whether they will be USED (<see cref="UseThisRoundFactor"/>); without one (callers that only hold the
-        /// two units) the flat placeholder stands.</para>
+        /// two units) the flat placeholder stands. #500: a one-shot attack-side rule that can be used is then
+        /// priced by the damage it adds (on a friend) or prevents (on a foe) - see
+        /// <see cref="TryMeasureOneShotAttackEffect"/> - never below the unused-effect floor.</para>
         public static float TargetValue(RuleEvaluator evaluator, DataBinding<UnitData> caster,
             RuntimeSpell spell, DataBinding<UnitData> target, bool targetIsFriendlyToCaster,
             ITableState? tableState = null)
@@ -122,9 +124,56 @@ namespace FDG.Ai.Tactician
                 && !Rules.Dispatch.CapabilityRuleQueries.CanBeMoved(unit, evaluator))
                 return 0f;
             float placeholder = TacticianWeights.CastEffectStaticFraction * TacticalAnalysis.UnitValue(unit) / 100f;
-            return tableState == null
-                ? placeholder
-                : placeholder * UseThisRoundFactor(evaluator, tableState, caster, spell, target, targetIsFriendlyToCaster);
+            if (tableState == null) return placeholder;
+            float floor = placeholder * TacticianWeights.CastNoUseThisRoundFraction;
+            float used = UseThisRoundFactor(evaluator, tableState, caster, spell, target, targetIsFriendlyToCaster);
+            if (used <= TacticianWeights.CastNoUseThisRoundFraction) return floor;
+            // #500: a one-shot attack buff / debuff is worth the damage it adds / prevents, not a share of its bearer.
+            return TryMeasureOneShotAttackEffect(evaluator, tableState, caster, spell, target,
+                    targetIsFriendlyToCaster, out float measured)
+                ? Math.Max(measured, floor)
+                : placeholder * used;
+        }
+
+        // --- #500: what a one-shot attack rule is worth ------------------------------------------------
+        // The flat placeholder priced "+4\" range once" on a 475-point unit at 20% of that unit - several
+        // times what any damage spell in the same list could earn - so over 8 recorded High Elf games the
+        // bot cast 69 buffs / debuffs and 7 damage spells. A "next time" rule its bearer uses by attacking
+        // changes exactly one attack, and CombatMath can price that attack with and without the rule; the
+        // difference, in the same currency a damage spell earns (share of the victim removed x its value),
+        // is what the cast is worth.
+
+        /// <summary>
+        /// #500: the value of a one-shot ("next time") attack-side rule landing on <paramref name="target"/>, measured
+        /// instead of assumed. On a friendly unit: the most extra damage the rule adds to an attack that unit can
+        /// still make this round. On an enemy: the most damage the rule takes OFF an attack that enemy can still
+        /// make this round into one of ours. False when the effect is not of that shape (a defensive, morale or
+        /// movement grant, a lasting rule, a rule the evaluator cannot look up) - those keep the flat placeholder.
+        /// </summary>
+        public static bool TryMeasureOneShotAttackEffect(RuleEvaluator evaluator, ITableState tableState,
+            DataBinding<UnitData> caster, RuntimeSpell spell, DataBinding<UnitData> target,
+            bool targetIsFriendlyToCaster, out float value)
+        {
+            value = 0f;
+            if (spell.Effect is not Effect.AddRule { Scope: ELifetime.NextTrigger } grant
+                || !TryGetAttackSideRule(evaluator, grant.RuleName, out ResolvedRule rule))
+                return false;
+
+            PlayerID bearer = target.GetValue().PlayerID;
+            foreach (DataBinding<UnitData> victim in LivingOnTable(tableState))
+            {
+                UnitData victimUnit = victim.GetValue();
+                if (IsFriendlyTo(tableState, bearer, victimUnit.PlayerID)) continue;
+                EAttackReach reach = AttackReach(evaluator, tableState, caster, target, victim);
+                if (reach == EAttackReach.None) continue;
+                float remaining = Math.Max(1f, victimUnit.RemainingWounds);
+                float with = Math.Min(1f, ExpectedAttackWounds(evaluator, target, victim, reach, rule) / remaining);
+                float without = Math.Min(1f, ExpectedAttackWounds(evaluator, target, victim, reach, null) / remaining);
+                float gain = (targetIsFriendlyToCaster ? with - without : without - with)
+                    * TacticalAnalysis.UnitValue(victimUnit) / 100f;
+                value = Math.Max(value, gain);
+            }
+            return true;
         }
 
         // --- #491: will the effect be used? -----------------------------------------------------------

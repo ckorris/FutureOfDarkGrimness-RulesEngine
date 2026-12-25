@@ -459,6 +459,116 @@ namespace FDG.Tests
                 Is.EqualTo(expectCast));
         }
 
+        // --- #500: a one-shot attack buff / debuff is worth the damage it adds / prevents ------------------
+        // Eight recorded 2k High Elf games: 69 buffs / debuffs cast, 7 damage spells. The flat placeholder
+        // priced "next time, a little better" on a big unit at 20% of that unit, which no damage spell in
+        // the list could match - so 495 points of casters handed out range bonuses.
+
+        [Test]
+        public void OneShotAttackBuff_IsPricedByTheDamageItAdds_NotByTheSizeOfItsBearer()
+        {
+            UseRuleAwareEvaluator();
+            var caster = MakeUnit(_us, 1, Blade(), 4f, 4f);
+            var firingLine = MakeUnit(_us, 10, Rifle(), 22f, 30f);
+            MakeUnit(_them, 20, Blade(), 34f, 24f); // in rifle reach, far too big to be overkilled
+            RuntimeSpell buff = BuffSpell("War Cry", threshold: 1, rule: "Relentless", maxTargets: 1);
+            BuildArmies(buff);
+
+            float flat = SpellValuation.TargetValue(_evaluator, caster, buff, firingLine, true);
+            float priced = SpellValuation.TargetValue(_evaluator, caster, buff, firingLine, true, _tableState);
+            Assert.That(SpellValuation.TryMeasureOneShotAttackEffect(_evaluator, _tableState, caster, buff,
+                firingLine, true, out float measured), Is.True);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(measured, Is.GreaterThan(0f), "Relentless adds hits to this volley");
+                Assert.That(priced, Is.EqualTo(measured).Within(1e-5f), "the cast is worth what it adds");
+                Assert.That(priced, Is.LessThan(flat), "and that is less than a fifth of a ten-model unit");
+            });
+        }
+
+        [Test]
+        public void ChooseSpell_PrefersTheDamageSpell_OverAOneShotBuffOnABigUnit()
+        {
+            UseRuleAwareEvaluator();
+            var caster = MakeUnit(_us, 10, Rifle(), 20f, 24f); // a big unit: the flat buff price was its strength
+            GiveTokens(caster, 3);
+            var enemy = MakeUnit(_them, 20, Blade(), 34f, 24f);
+            RuntimeSpell buff = BuffSpell("War Cry", threshold: 2, rule: "Relentless", maxTargets: 1);
+            RuntimeSpell zap = DamageSpell("Zap", threshold: 2, hits: 3);
+            BuildArmies(buff, zap);
+            _planner.BeginActivation(caster);
+
+            float flatBuff = SpellValuation.TargetValue(_evaluator, caster, buff, caster, true);
+            float damage = SpellValuation.TargetValue(_evaluator, caster, zap, enemy, false, _tableState);
+            Assert.That(flatBuff, Is.GreaterThan(damage), "the old price: the buff outbid three hits");
+
+            Assert.That(_planner.ChooseSpell(new[] { "War Cry (2)", "Zap (2)" }), Is.EqualTo("Zap (2)"));
+        }
+
+        // The same measure from the other side: a rule put on an ENEMY is worth the damage it takes off the
+        // attack that enemy can still make into us - nothing when it has no attack left, or when the rule
+        // does not weaken the attack at all.
+        [Test]
+        public void OneShotAttackDebuff_IsPricedByTheDamageItPrevents()
+        {
+            SpecialRuleDefinition dazed = new SpecialRuleDefinition("Dazed",
+                new[]
+                {
+                    new HookEntry(EHookID.Shooting_OnHitRollModifier, new Condition.Always(),
+                        new Effect.RollModifier(ERollKind.Hit, Delta: -1), ELifetime.ThisAttack),
+                },
+                Array.Empty<ActivatedAbility>());
+            RuleResolver resolver = CoreRuleCatalog.CreateResolver();
+            resolver.Register(dazed);
+            _evaluator = new RuleEvaluator(new ProbabilisticDiceRoller(), ruleResolver: resolver);
+
+            var caster = MakeUnit(_us, 1, Blade(), 4f, 4f);
+            MakeUnit(_us, 10, Blade(), 20f, 24f);                      // what the enemy guns can shoot
+            var gunners = MakeUnit(_them, 10, Rifle(), 34f, 24f);       // 14" out: in rifle reach of ours
+            var spent = MakeUnit(_them, 10, Rifle(), 34f, 30f);
+            spent.GetValue().Tokens.AddToken(new Token(
+                TokenType.ActivatedThisRound, 1, new TokenClearTrigger.RoundEnd()));
+            RuntimeSpell daze = new RuntimeSpell(new SpellDefinition("Daze", 1,
+                new TargetSelector(48f, 1, 1, ETargetAffinity.Foe, RequireLineOfSight: false),
+                new Effect.AddRule("Dazed", ELifetime.NextTrigger)), Array.Empty<ResolvedRule>());
+            RuntimeSpell goad = new RuntimeSpell(new SpellDefinition("Goad", 1,
+                new TargetSelector(48f, 1, 1, ETargetAffinity.Foe, RequireLineOfSight: false),
+                new Effect.AddRule("Relentless", ELifetime.NextTrigger)), Array.Empty<ResolvedRule>());
+            BuildArmies(daze, goad);
+
+            float flat = SpellValuation.TargetValue(_evaluator, caster, daze, gunners, false);
+            float onGunners = SpellValuation.TargetValue(_evaluator, caster, daze, gunners, false, _tableState);
+            float onSpent = SpellValuation.TargetValue(_evaluator, caster, daze, spent, false, _tableState);
+            float helpingThem = SpellValuation.TargetValue(_evaluator, caster, goad, gunners, false, _tableState);
+            float floor = flat * TacticianWeights.CastNoUseThisRoundFraction;
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(onGunners, Is.GreaterThan(floor).And.LessThan(flat),
+                    "-1 to hit on ten rifles saves real wounds, but not a fifth of the gunners' worth");
+                Assert.That(onSpent, Is.EqualTo(floor).Within(1e-5f), "that unit will not shoot again this round");
+                Assert.That(helpingThem, Is.EqualTo(floor).Within(1e-5f), "a rule that makes their volley better");
+            });
+        }
+
+        // What is NOT measured keeps the flat price: a defensive grant is not used by attacking.
+        [Test]
+        public void OneShotDefensiveBuff_IsNotMeasured()
+        {
+            UseRuleAwareEvaluator();
+            var caster = MakeUnit(_us, 1, Rifle(), 20f, 24f);
+            var brawlers = MakeUnit(_us, 10, Blade(), 12f, 24f);
+            MakeUnit(_them, 5, Blade(), 34f, 24f);
+            RuntimeSpell ward = BuffSpell("Shroud", threshold: 1, rule: "Stealth", maxTargets: 1);
+            BuildArmies(ward);
+
+            Assert.That(SpellValuation.TryMeasureOneShotAttackEffect(_evaluator, _tableState, caster, ward,
+                brawlers, true, out _), Is.False);
+            Assert.That(SpellValuation.TargetValue(_evaluator, caster, ward, brawlers, true, _tableState),
+                Is.EqualTo(SpellValuation.TargetValue(_evaluator, caster, ward, brawlers, true)).Within(1e-5f));
+        }
+
         // The granted rule has to be LOOKED UP to know it is used by attacking - the game's Tactician
         // evaluator carries a resolver (TacticianRuleLookup); the fixture's default one is bare.
         private void UseRuleAwareEvaluator()

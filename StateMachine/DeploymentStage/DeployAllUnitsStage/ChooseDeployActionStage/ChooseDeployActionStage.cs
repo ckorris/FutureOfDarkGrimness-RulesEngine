@@ -42,7 +42,7 @@ namespace FDG.Stages
             List<DataBinding<UnitData>> transports = GetEligibleTransports(deployingUnit);
             if (transports.Count > 0)
             {
-                DataBinding<UnitData>? chosenTransport = await PromptEmbarkChoice(deployingUnit, transports);
+                DataBinding<UnitData>? chosenTransport = await PromptEmbarkChoice(context.CurrentDeployingUnit, transports);
 
                 if (chosenTransport != null)
                 {
@@ -116,9 +116,10 @@ namespace FDG.Stages
         /// that was standing next to a transport (#335). The mid-game <c>EmbarkStage</c> prompt deliberately
         /// keeps the default "Back" — cancelling THAT one really does return to the action menu.
         /// </summary>
-        private async Task<DataBinding<UnitData>?> PromptEmbarkChoice(UnitData unit,
+        private async Task<DataBinding<UnitData>?> PromptEmbarkChoice(DataBinding<UnitData> unitBinding,
             List<DataBinding<UnitData>> transports)
         {
+            UnitData unit = unitBinding.GetValue();
             List<SelectionRequest<UnitData>.ValidOption> options = new List<SelectionRequest<UnitData>.ValidOption>();
             foreach (DataBinding<UnitData> transport in transports)
             {
@@ -130,7 +131,9 @@ namespace FDG.Stages
                 $"Deploy {unit.Name} inside a transport, or on the table?",
                 options, new List<SelectionRequest<UnitData>.InvalidOption>(), allowCancel: true,
                 displayName: $"Deploying {unit.Name}",
-                cancelLabel: ChooseUnitToDeployStage.DEPLOY_NORMALLY_CHOICE);
+                cancelLabel: ChooseUnitToDeployStage.DEPLOY_NORMALLY_CHOICE,
+                // #490: the AI weighs what THIS unit gains from the ride; the options only name the transports.
+                subject: unitBinding);
 
             return await GameContext.PlayerRequester
                 .RequestDecision<SelectionRequest<UnitData>, DataBinding<UnitData>>(request);

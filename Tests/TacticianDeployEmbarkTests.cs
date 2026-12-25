@@ -126,7 +126,117 @@ namespace FDG.Tests
                 "no table state means no capacity read - the solo first-offer accept stands in");
         }
 
+        // #490: Chris's 3k game - Vulturedactyls (fast flyers) were loaded into a Triceratops at
+        // deployment, rode sideways for a round and died without attacking. A passenger the ride
+        // only slows down deploys on the table. Driven through the real stage, so the prompt's
+        // Subject (how the AI learns WHICH unit is deploying) is part of what is pinned.
+        [Test]
+        public async Task DeployAction_FastFlyer_DeploysOnTheTableNotInTheTransport()
+        {
+            DataBinding<UnitData> transport = MakeTransport("Triceratops", capacity: 6);
+            Deploy(transport);
+            DataBinding<UnitData> flyers = MakeUnit("Vulturedactyls", modelCount: 3);
+            AttachRule(flyers, "Fast", CoreRuleCatalog.Fast);
+            AttachRule(flyers, "Flying", CoreRuleCatalog.Flying);
+            MakeArmy(transport, flyers);
+
+            (var deployment, bool finished, bool embarked) =
+                await RunChooseDeployAction(new TacticianRequester(MakeResolver()), flyers);
+
+            Assert.That(embarked, Is.False, "nothing to gain from the ride");
+            Assert.That(finished, Is.True, "so the unit goes on to ordinary placement");
+            Assert.That(TransportUtilities.IsEmbarked(flyers.GetValue()), Is.False);
+            Assert.That(deployment.CurrentDeployingUnit, Is.EqualTo(flyers));
+        }
+
+        // Each reason on its own, on both AI layers (the solo resolver is every other profile's answer).
+        [TestCase("Fast", false, TestName = "EmbarkPrompt_FasterThanTheTransport_Declines")]
+        [TestCase("Flying", false, TestName = "EmbarkPrompt_Flying_Declines")]
+        [TestCase("Ambush", false, TestName = "EmbarkPrompt_AmbushCapable_Declines")]
+        [TestCase("Scout", false, TestName = "EmbarkPrompt_ScoutCapable_Declines")]
+        [TestCase(null, true, TestName = "EmbarkPrompt_SameSpeedAsTheTransport_StillRides")]
+        public async Task EmbarkPrompt_WeighsWhatThePassengerGains(string? passengerRule, bool rides)
+        {
+            DataBinding<UnitData> transport = MakeTransport("Rhino", capacity: 6);
+            Deploy(transport);
+            DataBinding<UnitData> squad = MakeUnit("Squad", modelCount: 2);
+            if (passengerRule != null) AttachRule(squad, passengerRule, CatalogRule(passengerRule));
+            MakeArmy(transport, squad);
+
+            DataBinding<UnitData>? tactician = await MakeResolver().Resolve(EmbarkPrompt(squad, transport));
+            DataBinding<UnitData>? solo = await new FDG.Ai.Resolvers.AiSelectionResolver<UnitData>(_evaluator)
+                .Resolve(EmbarkPrompt(squad, transport));
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(tactician != null, Is.EqualTo(rides), "Tactician");
+                Assert.That(solo != null, Is.EqualTo(rides), "solo");
+            });
+        }
+
+        [Test]
+        public async Task EmbarkPrompt_SlowerThanAFastTransport_Rides()
+        {
+            DataBinding<UnitData> transport = MakeTransport("Skimmer", capacity: 6);
+            AttachRule(transport, "Fast", CoreRuleCatalog.Fast);
+            Deploy(transport);
+            DataBinding<UnitData> squad = MakeUnit("Grunts", modelCount: 2);
+            MakeArmy(transport, squad);
+
+            DataBinding<UnitData>? pick = await MakeResolver().Resolve(EmbarkPrompt(squad, transport));
+
+            Assert.That(pick?.Reference, Is.EqualTo(transport.Reference));
+        }
+
+        // A transport held in Ambush delivers its cargo wherever it lands - worth it even for a unit
+        // that would outrun it on the table.
+        [Test]
+        public async Task EmbarkPrompt_FastUnit_StillRidesATransportHeldInReserve()
+        {
+            DataBinding<UnitData> transport = MakeTransport("Drop Pod", capacity: 6);
+            ReserveRules.PlaceInReserve(transport.GetValue());
+            DataBinding<UnitData> squad = MakeUnit("Runners", modelCount: 2);
+            AttachRule(squad, "Fast", CoreRuleCatalog.Fast);
+            MakeArmy(transport, squad);
+
+            DataBinding<UnitData>? pick = await MakeResolver().Resolve(EmbarkPrompt(squad, transport));
+
+            Assert.That(pick?.Reference, Is.EqualTo(transport.Reference));
+        }
+
+        // Several offers: the worthless ones drop out and tightest-fit runs over what is left.
+        [Test]
+        public async Task EmbarkPrompt_FastUnit_TakesOnlyTheTransportThatIsFaster()
+        {
+            DataBinding<UnitData> slowHold = MakeTransport("Buggy", capacity: 4);
+            DataBinding<UnitData> fastHold = MakeTransport("Jet Barge", capacity: 8);
+            AttachRule(fastHold, "Fast", CoreRuleCatalog.Fast);
+            AttachRule(fastHold, "Very Fast", CoreRuleCatalog.Fast);
+            Deploy(slowHold); Deploy(fastHold);
+            DataBinding<UnitData> squad = MakeUnit("Runners", modelCount: 2);
+            AttachRule(squad, "Fast", CoreRuleCatalog.Fast);
+            MakeArmy(slowHold, fastHold, squad);
+
+            DataBinding<UnitData>? pick = await MakeResolver().Resolve(EmbarkPrompt(squad, slowHold, fastHold));
+
+            Assert.That(pick?.Reference, Is.EqualTo(fastHold.Reference),
+                "the tighter Buggy is slower than the squad, so it is not an offer worth taking");
+        }
+
         // --- fixtures ---
+
+        private static void AttachRule(DataBinding<UnitData> unit, string name,
+            Rules.Definitions.SpecialRuleDefinition definition) =>
+            unit.GetValue().AttachRuleDefinition(new ResolvedRule(name, definition));
+
+        private static Rules.Definitions.SpecialRuleDefinition CatalogRule(string name) => name switch
+        {
+            "Fast" => CoreRuleCatalog.Fast,
+            "Flying" => CoreRuleCatalog.Flying,
+            "Ambush" => CoreRuleCatalog.Ambush,
+            "Scout" => CoreRuleCatalog.Scout,
+            _ => throw new ArgumentException(name),
+        };
 
         private TacticianUnitSelectionResolver MakeResolver() => new(
             new TacticianPlanner(_tableState, _evaluator),
@@ -145,7 +255,7 @@ namespace FDG.Tests
                 $"Deploy {unit.GetValue().Name} inside a transport, or on the table?",
                 options, new List<SelectionRequest<UnitData>.InvalidOption>(), allowCancel: true,
                 displayName: $"Deploying {unit.GetValue().Name}",
-                cancelLabel: ChooseUnitToDeployStage.DEPLOY_NORMALLY_CHOICE);
+                cancelLabel: ChooseUnitToDeployStage.DEPLOY_NORMALLY_CHOICE, subject: unit);
         }
 
         private async Task<(DeploymentTurnContext Context, bool Finished, bool Embarked)> RunChooseDeployAction(

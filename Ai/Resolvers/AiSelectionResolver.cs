@@ -34,9 +34,21 @@ namespace FDG.Ai.Resolvers
             // carries that label, so a melee-defender pick is untouched (cancelling one would loop).
             // The branch is now the same as the fallthrough, but stays written out so the decision
             // (and its history) is greppable at the decision point.
+            //
+            // #490: "almost always" has one plain exception - a passenger the ride only slows down (faster
+            // than the transport, Flying, or with a Scout / Ambush deployment of its own). Those
+            // offers are dropped (DeployEmbarkPolicy); with none left the reply is the null "Deploy
+            // Normally". Needs the evaluator and the request's Subject - without either, every offer
+            // stands as before.
             if (request.AllowCancel
                 && request.CancelLabel == ChooseUnitToDeployStage.DEPLOY_NORMALLY_CHOICE)
             {
+                if (request is SelectionRequest<UnitData> embarkPrompt)
+                {
+                    List<SelectionRequest<UnitData>.ValidOption> offers =
+                        DeployEmbarkPolicy.WorthwhileOffers(embarkPrompt, _evaluator);
+                    return Task.FromResult(offers.Count > 0 ? (DataBinding<T>)(object)offers[0].Option : null!);
+                }
                 return Task.FromResult(request.ValidOptions[0].Option);
             }
 

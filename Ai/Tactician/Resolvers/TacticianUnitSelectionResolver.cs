@@ -99,14 +99,22 @@ namespace FDG.Ai.Tactician.Resolvers
             // unit already), so a small squad does not squat in a big hold that a later, bigger
             // squad needs. Ties keep list order. Keyed on the DEPLOY_NORMALLY_CHOICE label - the
             // one cancellable UnitData selection that carries it.
+            //
+            // #490: only offers the deploying unit GAINS from are considered (DeployEmbarkPolicy: not
+            // a passenger faster than the transport, Flying, or with its own Scout / Ambush
+            // deployment). With none left the reply is null - "Deploy Normally".
             if (request.AllowCancel
                 && request.CancelLabel == Stages.ChooseUnitToDeployStage.DEPLOY_NORMALLY_CHOICE
                 && _tableState != null && _evaluator != null && request.ValidOptions.Count > 0)
             {
+                List<SelectionRequest<UnitData>.ValidOption> offers = DeployEmbarkPolicy.WorthwhileOffers(
+                    request, _evaluator, TacticalAnalysis.TerrainOf(_tableState));
+                if (offers.Count == 0) return Task.FromResult<DataBinding<UnitData>>(null!);
+
                 List<IUnit> allUnits = _tableState.Units.Objects.ToList();
-                DataBinding<UnitData> pick = request.ValidOptions[0].Option;
+                DataBinding<UnitData> pick = offers[0].Option;
                 int tightest = int.MaxValue;
-                foreach (SelectionRequest<UnitData>.ValidOption option in request.ValidOptions)
+                foreach (SelectionRequest<UnitData>.ValidOption option in offers)
                 {
                     int remaining = TransportUtilities.GetRemainingCapacity(
                         option.Option.GetValue(), allUnits, _evaluator);

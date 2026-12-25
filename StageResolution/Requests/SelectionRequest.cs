@@ -40,13 +40,22 @@ namespace FDG.StageResolution.Requests
 
         public const string DEFAULT_CANCEL_LABEL = "Back";
 
+        /// <summary>
+        /// What the selection is ABOUT, when that is not one of the options: the unit being deployed in the
+        /// deploy-time embark prompt, whose options are the transports (#490). Null for every selection
+        /// whose options are the whole story. The AI needs it to weigh the choice (the instructions only
+        /// carry the unit's name); human front ends do not read it.
+        /// </summary>
+        public DataBinding<T>? Subject { get; }
+
         // displayName: what the #322 "Waiting on" HUD shows the other players; the generic TaskName
         // fallback leaks the C# type name ("Select UnitData"), so pass game wording wherever a
         // selection can hold up someone else's screen.
         [JsonConstructor]
         public SelectionRequest(PlayerID targetPlayerID, TaskID taskID, string instructions,
             IReadOnlyList<ValidOption> validOptions, IReadOnlyList<InvalidOption> invalidOptions,
-            bool allowCancel = true, string? displayName = null, string? cancelLabel = null)
+            bool allowCancel = true, string? displayName = null, string? cancelLabel = null,
+            DataBinding<T>? subject = null)
         {
             TargetPlayerID = targetPlayerID;
             TaskID = taskID;
@@ -57,13 +66,15 @@ namespace FDG.StageResolution.Requests
             TaskName = $"Select {typeof(T).Name}";
             DisplayName = displayName ?? TaskName;
             CancelLabel = string.IsNullOrWhiteSpace(cancelLabel) ? DEFAULT_CANCEL_LABEL : cancelLabel!;
+            Subject = subject;
         }
 
         public SelectionRequest(PlayerID targetPlayerID, string instructions,
             IReadOnlyList<ValidOption> validOptions, IReadOnlyList<InvalidOption> invalidOptions,
-            bool allowCancel = true, string? displayName = null, string? cancelLabel = null)
+            bool allowCancel = true, string? displayName = null, string? cancelLabel = null,
+            DataBinding<T>? subject = null)
             : this(targetPlayerID, new TaskID(Guid.NewGuid()), instructions, validOptions, invalidOptions,
-                allowCancel, displayName, cancelLabel)
+                allowCancel, displayName, cancelLabel, subject)
         {
         }
 

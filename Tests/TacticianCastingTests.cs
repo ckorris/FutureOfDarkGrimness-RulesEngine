@@ -234,6 +234,34 @@ namespace FDG.Tests
                 "cast from the relay: 3+ instead of 4+");
         }
 
+        // #191: found in a High Elf game - four helpers each paid +2 on a 4+ cast ("assists +8") because none
+        // knew what the others had spent. The request now carries the running modifier.
+        [Test]
+        public void Assist_CountsWhatEarlierHelpersAlreadySpent()
+        {
+            var caster = MakeUnit(_us, 1, Rifle(), 20f, 24f);
+            var helper = MakeUnit(_us, 1, Rifle(), 22f, 24f);
+            GiveTokens(caster, 3);
+            GiveTokens(helper, 3);
+            MakeUnit(_them, 5, Blade(), 30f, 24f);
+            BuildArmies(DamageSpell("Zap", threshold: 2, hits: 6, ap: 1));
+            var resolver = new TacticianCastAssistResolver(_tableState, _evaluator);
+
+            int first = resolver.Resolve(new CastAssistRequest(_us, helper, caster,
+                isFriendly: true, availableTokens: 3, spellName: "Zap")).Result;
+            int afterOne = resolver.Resolve(new CastAssistRequest(_us, helper, caster,
+                isFriendly: true, availableTokens: 3, spellName: "Zap", priorModifier: 1)).Result;
+            int afterTwo = resolver.Resolve(new CastAssistRequest(_us, helper, caster,
+                isFriendly: true, availableTokens: 3, spellName: "Zap", priorModifier: 2)).Result;
+            int hinderOverBoosted = resolver.Resolve(new CastAssistRequest(_us, helper, caster,
+                isFriendly: false, availableTokens: 1, spellName: "Zap", priorModifier: 3)).Result;
+
+            Assert.That(first, Is.EqualTo(2), "4+ to the 2+ floor");
+            Assert.That(afterOne, Is.EqualTo(1), "one face left to buy");
+            Assert.That(afterTwo, Is.Zero, "already at the floor: nothing left to buy");
+            Assert.That(hinderOverBoosted, Is.Zero, "one token only undoes the over-boost: 1+ to 2+ is the same roll");
+        }
+
         [Test]
         public void Assist_NeverPushesPastTheClamp()
         {

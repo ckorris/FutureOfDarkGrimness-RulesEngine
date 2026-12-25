@@ -1292,6 +1292,34 @@ namespace FDG.Tests
             Assert.That(captured[0].SpellDescription, Is.Not.Empty);
         }
 
+        // #191: each assister is told what is already committed to the roll - the caster's own boost and the
+        // earlier assisters' tokens - so a bot (or a person) can stop at the 2+ floor.
+        [Test]
+        public async Task CastSpellStage_AssistPrompt_CarriesTheRunningModifier()
+        {
+            RuntimeSpell bless = SelfBuffSpell("Bless", threshold: 1, grantedRule: "Furious");
+            var captured = new List<CastAssistRequest>();
+            var requester = new CannedAssistRequester(tokensPerAssister: 0, boostTokens: 1,
+                perAssister: assist => { captured.Add(assist); return 1; });
+            var ctx = new TriggeredMoveTestContext(_store, requester, new FixedDiceRoller(5),
+                new RecordingPresentationSink());
+
+            DataBinding<UnitData> caster = MakeCasterBinding(_player, casterRating: 3, tokens: 3, new Position(10f, 10f));
+            DataBinding<UnitData> helperA = MakeCasterBinding(_player, casterRating: 3, tokens: 2, new Position(12f, 10f));
+            DataBinding<UnitData> helperB = MakeCasterBinding(_player, casterRating: 3, tokens: 2, new Position(14f, 10f));
+            var army = new ArmyData(_player, new List<DataBinding<UnitData>> { caster, helperA, helperB });
+            army.SetSpells(new[] { bless });
+            _store.Create(army);
+
+            UnitActionContext unitCtx = NewActivation(ctx, caster);
+            var stage = new CastSpellStage(ctx, new NoOpLayer<IUnitActionContext>());
+            stage.OnFinished.Bind("OnFinished");
+            await stage.Enter(unitCtx);
+
+            Assert.That(captured.Select(c => c.PriorModifier), Is.EqualTo(new[] { 1, 2 }),
+                "the first helper sees the caster's +1 boost; the second sees that plus the first helper's token");
+        }
+
         // The assisting unit's model x, for the selective-spend requester above (one model per test caster).
         private static float AssisterX(CastAssistRequest assist) =>
             assist.AssistingUnit.GetValue().ModelBindings[0].GetValue().PositionBinding.GetValue().x;

@@ -38,10 +38,16 @@ namespace FDG.StageResolution.Requests
         /// spell picker shows. Empty when the caster's spell list has no description for it.</summary>
         public string SpellDescription { get; }
 
+        /// <summary>#191: the roll modifier already committed to this cast when this assister is asked - the
+        /// caster's own boost, a relay's bonus and every earlier assister's tokens (friendly +, enemy -). Open
+        /// information at the table; lets an assister stop at the 2+ floor / 6+ ceiling instead of overspending.
+        /// The caster's passive and granted modifiers are not included (they are readable from the unit).</summary>
+        public int PriorModifier { get; }
+
         [JsonConstructor]
         public CastAssistRequest(PlayerID targetPlayerID, TaskID taskID, DataBinding<UnitData> assistingUnit,
             DataBinding<UnitData> castingUnit, bool isFriendly, int availableTokens, string spellName,
-            string spellDescription = "")
+            string spellDescription = "", int priorModifier = 0)
         {
             TargetPlayerID = targetPlayerID;
             TaskID = taskID;
@@ -51,14 +57,15 @@ namespace FDG.StageResolution.Requests
             AvailableTokens = availableTokens;
             SpellName = spellName;
             SpellDescription = spellDescription ?? "";
+            PriorModifier = priorModifier;
             TaskName = "Assisting a Spell Cast";
         }
 
         public CastAssistRequest(PlayerID targetPlayerID, DataBinding<UnitData> assistingUnit,
             DataBinding<UnitData> castingUnit, bool isFriendly, int availableTokens, string spellName,
-            string spellDescription = "")
+            string spellDescription = "", int priorModifier = 0)
             : this(targetPlayerID, new TaskID(Guid.NewGuid()), assistingUnit, castingUnit, isFriendly,
-                   availableTokens, spellName, spellDescription)
+                   availableTokens, spellName, spellDescription, priorModifier)
         {
         }
 

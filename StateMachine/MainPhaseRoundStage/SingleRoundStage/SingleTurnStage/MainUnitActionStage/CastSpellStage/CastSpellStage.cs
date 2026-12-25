@@ -198,7 +198,8 @@ namespace FDG.Stages
             //    Casters add +1 each, enemy Casters subtract 1 each. Their tokens are spent regardless of the
             //    cast's outcome (like the cast cost above). Boost + assists shift the success threshold.
             CastAssistResult assistResult = await CollectCastAssist(context.ActivatingUnit, player, chosen.Name,
-                SpellText.Describe(chosen.Definition), DrainReservation(chosen.Effect, targets));
+                SpellText.Describe(chosen.Definition), DrainReservation(chosen.Effect, targets),
+                priorModifier: boost + castOrigin.RollBonus);
             int assist = assistResult.Net;
 
             // #197 P6 — granted cast-roll modifiers (Casting Debuff / Casting Buff): a signed delta the
@@ -698,7 +699,7 @@ namespace FDG.Stages
         // assists, so a game with no nearby Casters sees no prompts and no behaviour change.
         private async Task<CastAssistResult> CollectCastAssist(DataBinding<UnitData> casterBinding,
             PlayerID casterPlayer, string spellName, string spellDescription,
-            Func<IUnit, int>? reservedOwnTokens = null)
+            Func<IUnit, int>? reservedOwnTokens = null, int priorModifier = 0)
         {
             string casterName = casterBinding.GetValue().Name;
             int net = 0;
@@ -718,7 +719,7 @@ namespace FDG.Stages
                 if (available <= 0) continue;
 
                 int spent = await AskAssistCount(unitBinding, casterBinding, friendly, available, spellName,
-                    spellDescription);
+                    spellDescription, priorModifier + net);
                 if (spent <= 0) continue;
 
                 IReadOnlyList<SpellPurse.Loan> loans = SpellPurse.Spend(GameContext.TableState,
@@ -822,11 +823,11 @@ namespace FDG.Stages
         // enemy) and show the token count. The reply is clamped to what the assister actually holds. CLI and
         // AI resolvers default to spending nothing.
         private async Task<int> AskAssistCount(DataBinding<UnitData> assistingUnit, DataBinding<UnitData> castingUnit,
-            bool friendly, int available, string spellName, string spellDescription)
+            bool friendly, int available, string spellName, string spellDescription, int priorModifier = 0)
         {
             CastAssistRequest request = new CastAssistRequest(
                 assistingUnit.GetValue().PlayerID, assistingUnit, castingUnit, friendly, available, spellName,
-                spellDescription);
+                spellDescription, priorModifier);
 
             int spent = await GameContext.PlayerRequester
                 .RequestDecision<CastAssistRequest, int>(request);

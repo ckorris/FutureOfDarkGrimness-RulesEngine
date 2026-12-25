@@ -1,6 +1,9 @@
 using FDG.Data;
 using FDG.Rules.Dispatch;
+using FDG.Rules.Definitions;
+using FDG.Rules.Foundation;
 using FDG.StageResolution;
+using FDG.Stages;
 using FDG.StageResolution.Requests;
 using FDG.Utilities;
 
@@ -43,16 +46,32 @@ namespace FDG.Ai.Tactician.Resolvers
             if (perToken <= TacticianWeights.CastTokenValue) return Task.FromResult(0);
 
             // #442 (#429): a token only buys a face while the roll is inside the engine's 2-6 clamp - past the 2+
-            // floor (a boost) or the 6+ ceiling (a hinder) it buys nothing. Measured from the caster's own threshold
-            // (its passive bonus and granted tokens; the self-boost and other assists are not known here).
-            int threshold = SpellValuation.CastThreshold(_evaluator, request.CastingUnit.GetValue());
-            int useful = request.IsFriendly
-                ? threshold - DiceUtilities.MINIMUM_SUCCESS_ROLL
-                : DiceUtilities.MAXIMUM_SUCCESS_ROLL - threshold;
+            // floor (a boost) or the 6+ ceiling (a hinder) it buys nothing. #191: measured from the roll as it
+            // stands when this unit is asked - the caster's passive bonus and granted tokens, plus the request's
+            // PriorModifier (self-boost, relay, earlier assists) - so several helpers no longer each pay the whole
+            // way to the floor. Not known here: enemy hindrance declared after the friendly helpers.
+            IUnit caster = request.CastingUnit.GetValue();
+            int raw = CastSpellStage.CastSuccessThreshold - CastRollRules.Net(caster, _evaluator, live: false)
+                - GrantedRollModifiers.PeekNet(caster, ERollKind.Cast) - request.PriorModifier;
+            int cap = Math.Min(request.AvailableTokens, TacticianWeights.CastAssistMaxTokens);
+            int useful;
+            if (request.IsFriendly)
+            {
+                // Tokens that only climb back to the 6+ ceiling (a heavily hindered cast) buy nothing either.
+                int dead = Math.Max(0, raw - DiceUtilities.MAXIMUM_SUCCESS_ROLL);
+                if (cap <= dead) return Task.FromResult(0);
+                useful = raw - DiceUtilities.MINIMUM_SUCCESS_ROLL;
+            }
+            else
+            {
+                // Friendly helpers may have pushed the roll past the 2+ floor: the first tokens only undo that.
+                int dead = Math.Max(0, DiceUtilities.MINIMUM_SUCCESS_ROLL - raw);
+                if (cap <= dead) return Task.FromResult(0);
+                useful = DiceUtilities.MAXIMUM_SUCCESS_ROLL - raw;
+            }
             if (useful <= 0) return Task.FromResult(0);
 
-            return Task.FromResult(Math.Min(useful,
-                Math.Min(request.AvailableTokens, TacticianWeights.CastAssistMaxTokens)));
+            return Task.FromResult(Math.Min(useful, cap));
         }
     }
 }

@@ -102,6 +102,23 @@ namespace FDG.Tests
             Assert.That(placed.Average(p => p.Position.x), Is.EqualTo(30f).Within(2.5f));
         }
 
+        // Hiding lost games in the 2026-12-26 bench, so the registry the bot plays with leaves it off
+        // (SetupFacets.OffInPlay); the resolver built directly, as the tests above do, still hides.
+        [Test]
+        public async Task HidingIsOffInPlay_TheBuiltRegistryKeepsTheShooterInItsLane()
+        {
+            EnemyUnit(Cannon(), new Position(30f, 40f));
+            var registry = FDG.Ai.Tactician.TacticianResolverRegistryFactory.Build(_tableState, _player,
+                new FDG.Ai.Tactician.TacticianOptions { Seed = 1 });
+            var reply = await registry.ResolveRequest<PlaceObjectsRequest<ModelData>,
+                CancellableResult<List<PlacedObjectEntry<ModelData>>>>(new PlaceObjectsRequest<ModelData>(_player,
+                TacticianPlaceObjectsResolver<ModelData>.DeploymentTaskName,
+                new RectangularZone(left: 0f, right: 48f, bottom: 0f, top: 12f), MakeModels(4, Rifle())));
+            var placed = ((Selected<List<PlacedObjectEntry<ModelData>>>)reply).Value;
+
+            Assert.That(placed.Average(p => p.Position.x), Is.EqualTo(30f).Within(2.5f));
+        }
+
         // --- fixtures ---
 
         private int SeenFrom(Position watcher, List<PlacedObjectEntry<ModelData>> placed) =>

@@ -12,9 +12,20 @@ namespace FDG.Ai.Tactician
         SideChoice = 1 << 0,
         /// <summary>Deploying units step into cover near their lane (facet 2).</summary>
         Cover = 1 << 1,
-        /// <summary>Shooters deploy out of sight of enemy guns (facet 3).</summary>
+        /// <summary>Shooters deploy out of sight of enemy guns (facet 3). Off in play: <see cref="SetupFacets.OffInPlay"/>.</summary>
         Hide = 1 << 2,
         /// <summary>Objective markers stay out of Dangerous terrain (facet 6).</summary>
         ObjectiveTerrain = 1 << 3,
+    }
+
+    /// <summary>Which setup facets play, as opposed to existing only for a bench.</summary>
+    public static class SetupFacets
+    {
+        /// <summary>
+        /// Facets switched off in play. Hiding shooters (facet 3) lost games in the 2026-12-26 bench (about 2.4
+        /// points over 1,024 games): the bot gives up its round-1 shooting and does not step out well afterwards.
+        /// The code stays so it can be benched again once the mid-game bot can use a hidden start.
+        /// </summary>
+        public const ESetupFacet OffInPlay = ESetupFacet.Hide;
     }
 }

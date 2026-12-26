@@ -91,8 +91,9 @@ namespace FDG.Ai.Tactician
             // marker-aware (the last model on a held/contested marker dies last).
             registry.RegisterResolver(new Resolvers.TacticianAssignWoundsResolver(tableState));
 
-            // #501: the setup facets a bench has switched off for this player (none in play).
-            ESetupFacet setupOff = options.Search?.SetupOff ?? ESetupFacet.None;
+            // #501: the setup facets that do not play (SetupFacets.OffInPlay) plus any a bench has switched off
+            // for this player.
+            ESetupFacet setupOff = (options.Search?.SetupOff ?? ESetupFacet.None) | SetupFacets.OffInPlay;
 
             // A4b: objective-aware deployment. The subclass IS the solo resolver for every
             // non-deployment placement (disembark, spillout, ambush, reposition).

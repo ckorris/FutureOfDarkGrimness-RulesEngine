@@ -93,7 +93,8 @@ namespace FDG.Ai.Tactician
 
             // #501: the setup facets that do not play (SetupFacets.OffInPlay) plus any a bench has switched off
             // for this player.
-            ESetupFacet setupOff = (options.Search?.SetupOff ?? ESetupFacet.None) | SetupFacets.OffInPlay;
+            ESetupFacet setupOff = options.SetupOff | (options.Search?.SetupOff ?? ESetupFacet.None)
+                | SetupFacets.OffInPlay;
 
             // A4b: objective-aware deployment. The subclass IS the solo resolver for every
             // non-deployment placement (disembark, spillout, ambush, reposition).

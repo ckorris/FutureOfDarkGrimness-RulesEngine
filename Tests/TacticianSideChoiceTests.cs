@@ -218,6 +218,28 @@ namespace FDG.Tests
             Assert.That(await Pick(FDG.Ai.Tactician.ESetupFacet.SideChoice), Is.SameAs(_bottom));
         }
 
+        // The plain Tactician (no search) takes the switch through the profile factory's budget argument.
+        [Test]
+        public async Task TacticianProfile_HonoursTheSetupSwitch()
+        {
+            MakeArmy(_player, Rifle());
+            MakeArmy(_enemy, Rifle());
+            Objective(24f, 29f);
+            Objective(48f, 29f);
+            var request = new ChooseDeploymentZoneRequest(_player, "Choosing a Deployment Zone",
+                new List<DataBinding<RectangularZone>> { _bottom, _top }, new List<DataBinding<RectangularZone>>());
+
+            async Task<DataBinding<RectangularZone>> Pick(FDG.Ai.Tactician.ESetupFacet off)
+            {
+                var registry = FDG.Ai.AiProfileFactory.BuildRegistry(FDG.Ai.EAiProfile.Tactician, _tableState, _player,
+                    seed: 1, searchBudget: new FDG.Ai.Tactician.Search.UctOptions { SetupOff = off });
+                return await registry.ResolveRequest<ChooseDeploymentZoneRequest, DataBinding<RectangularZone>>(request);
+            }
+
+            Assert.That(await Pick(FDG.Ai.Tactician.ESetupFacet.None), Is.SameAs(_top));
+            Assert.That(await Pick(FDG.Ai.Tactician.ESetupFacet.SideChoice), Is.SameAs(_bottom));
+        }
+
         // --- fixtures ---
 
         private Task<DataBinding<RectangularZone>> Choose(params DataBinding<RectangularZone>[] offered)

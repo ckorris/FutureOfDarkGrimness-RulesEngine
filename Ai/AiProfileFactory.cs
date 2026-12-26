@@ -48,7 +48,10 @@ namespace FDG.Ai
                 case EAiProfile.Tactician:
                     IStageResolverRegistry registry = TacticianResolverRegistryFactory.Build(tableState, playerID,
                         new TacticianOptions { Seed = seed, SlotID = slotID, DecisionLog = decisionLog,
-                            SeeThroughFriendlyUnits = seeThroughFriendlyUnits }, out Tactician.TacticianPlanner built);
+                            SeeThroughFriendlyUnits = seeThroughFriendlyUnits,
+                            // #501: a bench's setup switch rides on the budget even though this profile does not search.
+                            SetupOff = searchBudget?.SetupOff ?? ESetupFacet.None },
+                        out Tactician.TacticianPlanner built);
                     planner = built;
                     return registry;
                 case EAiProfile.Strategist:

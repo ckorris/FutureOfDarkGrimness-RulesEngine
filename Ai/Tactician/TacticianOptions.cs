@@ -37,6 +37,10 @@ namespace FDG.Ai.Tactician
         /// </summary>
         public Search.UctOptions? Search { get; init; }
 
+        /// <summary>#501: setup facets a bench has switched off for this player, for a profile that does not search
+        /// (a Strategist's come in on <see cref="Search.UctOptions.SetupOff"/>). Never set in play.</summary>
+        public ESetupFacet SetupOff { get; init; }
+
         /// <summary>
         /// C3 (#191 campaign step 14): the leaf evaluator the search uses. Null (the default) is
         /// <see cref="Search.HandWeightedEvaluator"/>, the hand-weighted evaluator the B gate was

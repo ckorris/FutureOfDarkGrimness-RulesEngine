@@ -67,6 +67,72 @@ namespace FDG.Tests
         }
 
         [Test]
+        public async Task AMinefieldOnTheWayToAMarker_SendsItToTheOtherSide()
+        {
+            MakeArmy(_player, Rifle());
+            MakeArmy(_enemy, Rifle());
+            // The marker is a little nearer the top side, but a minefield as wide as the table lies between.
+            Objective(36f, 25f);
+            _store.Create(new TerrainData(ETerrainType.Dangerous, new RectangularZone(0f, 72f, 30f, 34f)));
+
+            Assert.That(await Choose(_top, _bottom), Is.SameAs(_bottom));
+        }
+
+        [Test]
+        public void ARouteThroughDifficultGround_ScoresWorseThanOpenGround()
+        {
+            var objectives = new List<Position> { new Position(36f, 24f) };
+            var zone = new RectangularZone(0f, 72f, 0f, 9f);
+            var mud = new List<ITerrain>
+            {
+                new TerrainData(ETerrainType.Difficult, new RectangularZone(0f, 72f, 12f, 18f)),
+            };
+
+            float open = TacticianChooseDeploymentZoneResolver.ZoneScore(zone, new List<ITerrain>(), objectives, 0.5f);
+            float muddy = TacticianChooseDeploymentZoneResolver.ZoneScore(zone, mud, objectives, 0.5f);
+
+            Assert.That(muddy, Is.EqualTo(open - 3f).Within(0.3f), "6 inches of mud at half an inch each");
+        }
+
+        // The table of bench seed 90005 (2026-12-26), where the first version took the top side in all 64 games
+        // and did worse for it: the top is under an inch nearer the markers on average, but a minefield sits
+        // in front of the left marker and a forest in front of the centre-right one.
+        [Test]
+        public void BenchTable90005_BottomSideScoresHigher()
+        {
+            const ETerrainType wall = ETerrainType.Impassible | ETerrainType.Blocking;
+            var terrain = new List<ITerrain>
+            {
+                new TerrainData(wall, new RectangularZone(42f, 50f, 6f, 8f)),
+                new TerrainData(wall, new RectangularZone(45f, 47f, 8f, 13f)),
+                new TerrainData(wall, new RectangularZone(58f, 60f, 5f, 11f)),
+                new TerrainData(wall, new RectangularZone(58f, 67f, 5f, 7f)),
+                new TerrainData(wall, new RectangularZone(65f, 67f, 5f, 11f)),
+                new TerrainData(wall, new RectangularZone(56f, 61f, 38f, 40f)),
+                new TerrainData(wall, new RectangularZone(59f, 64f, 40f, 42f)),
+                new TerrainData(wall, new RectangularZone(62f, 67f, 42f, 44f)),
+                new TerrainData(wall, new RectangularZone(30.4f, 36.4f, 23f, 27f)),
+                new TerrainData(ETerrainType.Cover | ETerrainType.Difficult, new CircularZone(17.33f, 16.2f, 5f)),
+                new TerrainData(ETerrainType.Cover | ETerrainType.Difficult, new CircularZone(52.3f, 32.47f, 5f)),
+                new TerrainData(ETerrainType.Cover, new RectangularZone(23.5f, 31.5f, 19.2f, 20.2f)),
+                new TerrainData(ETerrainType.Cover, new RectangularZone(37.5f, 45.5f, 38f, 39f)),
+                new TerrainData(ETerrainType.Dangerous, new RectangularZone(1.6f, 7.6f, 28.3f, 34.3f)),
+                new TerrainData(ETerrainType.Difficult, new RectangularZone(53.2f, 61.2f, 12.9f, 18.9f)),
+            };
+            var objectives = new List<Position>
+            {
+                new Position(3f, 18f), new Position(68f, 28f), new Position(4f, 27f), new Position(48f, 24f),
+            };
+
+            foreach (float shootingShare in new[] { 0f, 0.5f, 1f })
+            {
+                float bottom = TacticianChooseDeploymentZoneResolver.ZoneScore(_bottom.GetValue(), terrain, objectives, shootingShare);
+                float top = TacticianChooseDeploymentZoneResolver.ZoneScore(_top.GetValue(), terrain, objectives, shootingShare);
+                Assert.That(bottom, Is.GreaterThan(top), $"shooting share {shootingShare}");
+            }
+        }
+
+        [Test]
         public async Task DangerousGroundInAZone_SendsItToTheOtherSide()
         {
             MakeArmy(_player, Rifle());

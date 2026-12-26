@@ -11,7 +11,8 @@ namespace FDG.Ai.Tactician.Resolvers
     /// offered. Each zone is scored in inches-equivalent:
     /// <list type="bullet">
     /// <item>the mean WALKING distance from its forward edge to each objective (the route measure
-    /// deployment and movement use, #264) - shorter is better;</item>
+    /// deployment and movement use, #264) - shorter is better, and each inch through Dangerous or
+    /// Difficult ground on the way costs extra;</item>
     /// <item>the share of its ground under Impassible or Dangerous terrain (#466) - room the army
     /// cannot stand on, or stands on at a price;</item>
     /// <item>the share of ground in or just ahead of it that gives cover, weighted by how much of the
@@ -35,6 +36,12 @@ namespace FDG.Ai.Tactician.Resolvers
         private const float RouteProbeRadiusInches = 0.5f;
         // A marker no sampled start can walk to still counts, as its straight distance plus this.
         private const float NoRoutePenaltyInches = 24f;
+        // Extra inches charged per inch of a route that crosses Dangerous / Difficult ground: the army either
+        // pays for it or walks round. Without this a minefield in front of a marker read as open ground (the
+        // seed 90005 table of the 2026-12-26 bench, where that sent the bot to the worse side).
+        private const float DangerousRouteCostPerInch = 2f;
+        private const float DifficultRouteCostPerInch = 0.5f;
+        private const float RouteHazardSampleStepInches = 0.5f;
 
         // Ground sampling grid, and how far ahead of the zone cover is still "reachable in round 1".
         private const float GroundSampleStepInches = 1.5f;
@@ -107,6 +114,10 @@ namespace FDG.Ai.Tactician.Resolvers
 
             List<ITerrain> impassible = terrain
                 .Where(t => t.TerrainType.HasFlag(ETerrainType.Impassible)).ToList();
+            List<ITerrain> hazards = terrain
+                .Where(t => !t.TerrainType.HasFlag(ETerrainType.Impassible)
+                    && (t.TerrainType.HasFlag(ETerrainType.Dangerous) || t.TerrainType.HasFlag(ETerrainType.Difficult)))
+                .ToList();
             float forwardZ = FacesUp(zone) ? zone.Top : zone.Bottom;
 
             var starts = new List<Position>();
@@ -121,7 +132,7 @@ namespace FDG.Ai.Tactician.Resolvers
             foreach (Position objective in objectives)
             {
                 float best = float.PositiveInfinity;
-                // Nearest starts first: a route is never shorter than the straight line, so once the
+                // Nearest starts first: a route never costs less than the straight line, so once the
                 // straight line cannot beat the best route found the rest are skipped.
                 foreach (Position start in starts.OrderBy(s => Dist(s, objective)))
                 {
@@ -130,13 +141,16 @@ namespace FDG.Ai.Tactician.Resolvers
                     if (impassible.Count == 0
                         || GridPathfinder.SegmentClear(impassible, start, objective, RouteProbeRadiusInches))
                     {
-                        best = straight;
+                        best = Math.Min(best, straight + HazardCost(hazards, start, objective));
                         continue;
                     }
                     grid ??= TerrainGridCache.Get(impassible, RouteProbeRadiusInches);
                     List<Position>? route = GridPathfinder.FindPath(grid, impassible, start, objective,
                         RouteProbeRadiusInches);
-                    if (route != null) best = Math.Min(best, RouteMetrics.Length(route));
+                    if (route == null) continue;
+                    float cost = RouteMetrics.Length(route);
+                    for (int i = 1; i < route.Count; i++) cost += HazardCost(hazards, route[i - 1], route[i]);
+                    best = Math.Min(best, cost);
                 }
                 if (float.IsPositiveInfinity(best))
                 {
@@ -146,6 +160,31 @@ namespace FDG.Ai.Tactician.Resolvers
                 total += best;
             }
             return total / objectives.Count;
+        }
+
+        // The surcharge for the Dangerous / Difficult ground one leg of a route crosses.
+        private static float HazardCost(List<ITerrain> hazards, Position from, Position to)
+        {
+            if (hazards.Count == 0) return 0f;
+            float length = Dist(from, to);
+            int steps = Math.Max(1, (int)MathF.Ceiling(length / RouteHazardSampleStepInches));
+            float inchesPerStep = length / steps;
+            float cost = 0f;
+            for (int i = 0; i < steps; i++)
+            {
+                float t = (i + 0.5f) / steps;
+                var point = new Float2(from.x + (to.x - from.x) * t, from.z + (to.z - from.z) * t);
+                bool dangerous = false, difficult = false;
+                foreach (ITerrain piece in hazards)
+                {
+                    if (!piece.Shape.IsPointWithinZone(point)) continue;
+                    dangerous |= piece.TerrainType.HasFlag(ETerrainType.Dangerous);
+                    difficult |= piece.TerrainType.HasFlag(ETerrainType.Difficult);
+                }
+                if (dangerous) cost += DangerousRouteCostPerInch * inchesPerStep;
+                else if (difficult) cost += DifficultRouteCostPerInch * inchesPerStep;
+            }
+            return cost;
         }
 
         // Obstructed: the share of the zone's own ground under Impassible or Dangerous terrain.

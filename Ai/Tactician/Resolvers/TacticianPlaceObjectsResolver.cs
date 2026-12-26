@@ -479,9 +479,15 @@ namespace FDG.Ai.Tactician.Resolvers
                 .Where(e => e.GetValue().GetIsOnBattlefield()).ToList();
             if (visibleEnemies.Count == 0) return null;
 
+            // #501 facet 4: the override may only pick among the lanes our army has covered least, so it
+            // decides WHICH thin lane a unit takes and never stacks a lane while another stands empty. (As
+            // first built it chose among all lanes, piled units opposite the best matchup, and cost about 4
+            // points in the 2026-12-26 bench.)
+            List<IObjective> open = LeastCoveredLanes(request, objectives, us);
+
             IObjective? best = null;
             float bestScore = float.MinValue, second = float.MinValue;
-            foreach (IObjective objective in objectives)
+            foreach (IObjective objective in open)
             {
                 float score = 0f;
                 foreach (DataBinding<UnitData> enemy in visibleEnemies)
@@ -494,8 +500,30 @@ namespace FDG.Ai.Tactician.Resolvers
                 if (score > bestScore) { second = bestScore; bestScore = score; best = objective; }
                 else if (score > second) { second = score; }
             }
-            edge = objectives.Count < 2 ? bestScore : bestScore - second;
+            edge = open.Count < 2 ? bestScore : bestScore - second;
             return best;
+        }
+
+        // The objective lanes holding the fewest of our units already on the table (a unit counts for the
+        // marker nearest it sideways).
+        private List<IObjective> LeastCoveredLanes(PlaceObjectsRequest<T> request, List<IObjective> objectives,
+            DataBinding<UnitData> deploying)
+        {
+            ArmyData? army = SpellValuation.ArmyOf(_tableState, request.TargetPlayerID);
+            if (army == null || objectives.Count < 2) return objectives;
+            var covered = new int[objectives.Count];
+            foreach (DataBinding<UnitData> unit in army.UnitBindings)
+            {
+                if (unit.Reference.Equals(deploying.Reference) || !unit.GetValue().GetIsOnBattlefield()) continue;
+                float x = Centroid(unit.GetValue()).x;
+                int nearest = 0;
+                for (int i = 1; i < objectives.Count; i++)
+                    if (Math.Abs(objectives[i].Position.x - x) < Math.Abs(objectives[nearest].Position.x - x))
+                        nearest = i;
+                covered[nearest]++;
+            }
+            int fewest = covered.Min();
+            return objectives.Where((_, i) => covered[i] == fewest).ToList();
         }
 
         // A5-8: the strike aim - for each enemy unit, a landing spot just over the rule's enemy

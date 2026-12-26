@@ -82,6 +82,30 @@ namespace FDG.Tests
             Assert.That(placed.Average(p => p.Position.x), Is.EqualTo(expectedX).Within(6f));
         }
 
+        // #501 facet 4: the override never stacks a lane while another stands empty. As first built it did,
+        // and cost about 4 points in the 2026-12-26 bench.
+        [Test]
+        public async Task AntiTankPlatform_LeavesTheTankLane_WhenAFriendAlreadyCoversIt()
+        {
+            _store.Create(new ObjectiveData(new Position(12f, 24f), _store));
+            _store.Create(new ObjectiveData(new Position(50f, 24f), _store));
+            MakeUnit(_them, "Tank", 1, new Weapon("Cannon", 24f, 3, 2), atX: 12f, atZ: 40f,
+                defense: 2, woundsPerModel: 6);
+            MakeUnit(_them, "Horde", 10, new Weapon("Blade", 0f, 2, 0), atX: 50f, atZ: 40f);
+            MakeUnit(_us, "Guards", 5, new Weapon("Rifle", 24f, 1, 0), atX: 12f, atZ: 6f); // already deployed
+            var melters = MakeUnit(_us, "Melters", 3, new Weapon("Melter", 24f, 2, 4), atX: 0f, atZ: 0f);
+            BuildArmies();
+            var resolver = new TacticianPlaceObjectsResolver<ModelData>(_tableState, _evaluator);
+
+            var reply = await resolver.Resolve(new PlaceObjectsRequest<ModelData>(
+                _us, TacticianPlaceObjectsResolver<ModelData>.DeploymentTaskName,
+                new RectangularZone(0f, 64f, 0f, 10f), melters.GetValue().ModelBindings));
+
+            var placed = ((Selected<List<PlacedObjectEntry<ModelData>>>)reply).Value;
+            Assert.That(placed.Average(p => p.Position.x), Is.EqualTo(50f).Within(6f),
+                "the empty lane is covered before the better matchup is doubled up");
+        }
+
         [Test]
         public async Task Generalist_DeploysBeforeTheCounter()
         {

@@ -120,6 +120,23 @@ namespace FDG.Tests
             Assert.That(ModelsIn(woods, placed), Is.EqualTo(0));
         }
 
+        // Cover rarely acted and leaned negative in the 2026-12-26 benches, so the registry the bot plays with
+        // leaves it off (SetupFacets.OffInPlay); the resolver built directly, as the tests above do, still takes it.
+        [Test]
+        public async Task CoverIsOffInPlay_TheBuiltRegistryKeepsTheShooterInItsLane()
+        {
+            TerrainData woods = Terrain(ETerrainType.Cover | ETerrainType.Difficult, 33f, 39f, 2f, 10f);
+            var registry = FDG.Ai.Tactician.TacticianResolverRegistryFactory.Build(_tableState, _player,
+                new FDG.Ai.Tactician.TacticianOptions { Seed = 1 });
+            var reply = await registry.ResolveRequest<PlaceObjectsRequest<ModelData>,
+                CancellableResult<List<PlacedObjectEntry<ModelData>>>>(new PlaceObjectsRequest<ModelData>(_player,
+                TacticianPlaceObjectsResolver<ModelData>.DeploymentTaskName,
+                new RectangularZone(left: 0f, right: 48f, bottom: 0f, top: 12f), MakeModels(4, Rifle())));
+            var placed = ((Selected<List<PlacedObjectEntry<ModelData>>>)reply).Value;
+
+            Assert.That(ModelsIn(woods, placed), Is.EqualTo(0));
+        }
+
         // --- fixtures ---
 
         private TerrainData Terrain(ETerrainType type, float left, float right, float bottom, float top)

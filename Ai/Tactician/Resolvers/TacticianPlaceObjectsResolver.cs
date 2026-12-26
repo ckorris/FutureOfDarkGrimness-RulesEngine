@@ -2,6 +2,7 @@ using FDG.Ai.Resolvers;
 using FDG.Data;
 using FDG.Rules.Dispatch;
 using FDG.StageResolution.Requests;
+using FDG.Utilities;
 
 namespace FDG.Ai.Tactician.Resolvers
 {
@@ -13,7 +14,7 @@ namespace FDG.Ai.Tactician.Resolvers
     /// instead of marching blind lanes, melee units crowd the zone's forward edge, shooters hang
     /// back but stay in reach. Every other PlaceObjectsRequest (disembark, spillout, ambush
     /// arrival, reposition) and every fallback path keeps solo behavior via the base class.
-    /// Cover-aware centre choice is deferred to a later A4b sub-slice (recorded in the ledger).
+    /// Cover-aware centre choice (deferred from A4b) is #501 facet 2: <see cref="CoverSpotNear"/>.
     /// </summary>
     public class TacticianPlaceObjectsResolver<T> : AiPlaceObjectsResolver<T>
     {
@@ -99,7 +100,106 @@ namespace FDG.Ai.Tactician.Resolvers
 
             // The caller clamps into the zone and spiral-searches for a clear block, so a raw aim
             // (the objective's X, our chosen depth) is safe even when the objective is off-zone.
-            return ClearestRouteLane(new Position(aim.Position.x, z), aim.Position, bounds);
+            Position lane = ClearestRouteLane(new Position(aim.Position.x, z), aim.Position, bounds);
+            return CoverSpotNear(lane, aim.Position, request, bounds, maxRadius, gridWidth, gridHeight);
+        }
+
+        // #501 facet 2: how far off its lane a deploying unit steps to stand in cover. Sideways for
+        // anyone; in depth a shooter may use the whole zone (its guns reach anyway), a unit that has
+        // to walk to its fight gives up only this much of the forward edge.
+        private const float CoverLateralReachInches = 6f;
+        private const float CoverDepthGiveInches = 2f;
+        private const float CoverSampleStepInches = 1f;
+        // A unit whose best gun reaches this far counts as a shooter for cover purposes (DepthFor's bands).
+        private const float CoverShooterRangeInches = 12f;
+
+        /// <summary>
+        /// The block centre nearest <paramref name="lane"/> that stands the unit in cover, or the lane
+        /// itself when none is in reach (#501 facet 2, the cover-aware centre #191 A4b deferred).
+        /// <para>
+        /// Cover as a habit (#365), not a plan: a bounded step off the lane, never at the price of the
+        /// route - a spot whose walk to the aim is walled off when the lane's is open is refused.
+        /// Dangerous cover is never taken (#466, unless the unit ignores it); Difficult cover only by
+        /// shooters, since it would cost a walker its first move. "In cover" is the engine's majority
+        /// rule approximated over the block's footprint: most of it inside a Cover piece.
+        /// </para>
+        /// </summary>
+        private Position CoverSpotNear(Position lane, Position aim, PlaceObjectsRequest<T> request,
+            ZoneBounds bounds, float maxRadius, float gridWidth, float gridHeight)
+        {
+            bool shooter = MaxWeaponRange(request) >= CoverShooterRangeInches;
+            bool ignoresDangerous = IgnoresDangerousTerrain(request);
+            var cover = new List<ITerrain>();
+            var hazards = new List<ITerrain>();
+            foreach (ITerrain piece in _tableState.Terrain.Objects)
+            {
+                ETerrainType type = piece.TerrainType;
+                bool hazard = type.HasFlag(ETerrainType.Impassible)
+                    || (!ignoresDangerous && type.HasFlag(ETerrainType.Dangerous));
+                if (hazard) hazards.Add(piece);
+                else if (type.HasFlag(ETerrainType.Cover)
+                    && (shooter || !type.HasFlag(ETerrainType.Difficult))) cover.Add(piece);
+            }
+            if (cover.Count == 0) return lane;
+
+            // Centres that keep the whole block inside the zone (the caller's own clamp range).
+            float xMin = Math.Max(bounds.Left + maxRadius + gridWidth / 2f, lane.x - CoverLateralReachInches);
+            float xMax = Math.Min(bounds.Right - maxRadius - gridWidth / 2f, lane.x + CoverLateralReachInches);
+            float zMin = bounds.Bottom + maxRadius + gridHeight / 2f;
+            float zMax = bounds.Top - maxRadius - gridHeight / 2f;
+            if (!shooter)
+            {
+                zMin = Math.Max(zMin, lane.z - CoverDepthGiveInches);
+                zMax = Math.Min(zMax, lane.z + CoverDepthGiveInches);
+            }
+
+            Position? best = null;
+            float bestDistSq = float.PositiveInfinity;
+            for (float x = xMin; x <= xMax; x += CoverSampleStepInches)
+                for (float z = zMin; z <= zMax; z += CoverSampleStepInches)
+                {
+                    float distSq = DistSq(new Position(x, z), lane);
+                    if (distSq >= bestDistSq) continue;
+                    if (!FootprintInCover(x, z, gridWidth, gridHeight, cover, hazards)) continue;
+                    bestDistSq = distSq;
+                    best = new Position(x, z);
+                }
+            if (best == null) return lane;
+            if (!RouteIsOpen(best.Value, aim) && RouteIsOpen(lane, aim)) return lane;
+            return best.Value;
+        }
+
+        // The block's footprint (model centres span gridWidth x gridHeight) sampled on a 5x5 lattice:
+        // no point on a hazard, and enough of it inside Cover that the models standing there are a
+        // clear majority whatever the block's exact rows turn out to be.
+        private const float CoverFootprintShare = 0.7f;
+        private static bool FootprintInCover(float cx, float cz, float gridWidth, float gridHeight,
+            List<ITerrain> cover, List<ITerrain> hazards)
+        {
+            const int perAxis = 5;
+            int inCover = 0;
+            for (int ix = 0; ix < perAxis; ix++)
+                for (int iz = 0; iz < perAxis; iz++)
+                {
+                    var point = new Float2(cx + (ix / (perAxis - 1f) - 0.5f) * gridWidth,
+                        cz + (iz / (perAxis - 1f) - 0.5f) * gridHeight);
+                    foreach (ITerrain piece in hazards)
+                        if (piece.Shape.IsPointWithinZone(point)) return false;
+                    foreach (ITerrain piece in cover)
+                        if (piece.Shape.IsPointWithinZone(point)) { inCover++; break; }
+                }
+            return inCover >= CoverFootprintShare * perAxis * perAxis;
+        }
+
+        // Whether one model base can walk from the spot to the aim within the lane detour tolerance.
+        private bool RouteIsOpen(Position from, Position aim)
+        {
+            var terrain = _tableState.Terrain.Objects
+                .Where(t => t.TerrainType.HasFlag(ETerrainType.Impassible)).ToList();
+            if (terrain.Count == 0) return true;
+            List<Position>? route = GridPathfinder.FindPath(
+                TerrainGridCache.Get(terrain, LaneProbeRadiusInches), terrain, from, aim, LaneProbeRadiusInches);
+            return route != null && RouteMetrics.Length(route) - Dist(from, aim) <= LaneDetourToleranceInches;
         }
 
         // #264 issue 8a: how much detour to the aim a lane may carry before it counts as walled off,

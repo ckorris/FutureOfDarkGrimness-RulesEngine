@@ -125,6 +125,33 @@ namespace FDG.Tests
             Assert.That(choice, Is.SameAs(_top));
         }
 
+        // The bench switch end to end: the registry a Strategist is built with honours UctOptions.SetupOff,
+        // and without it the same registry picks by the table.
+        [Test]
+        public async Task Registry_HonoursTheSetupSwitch()
+        {
+            MakeArmy(_player, Rifle());
+            MakeArmy(_enemy, Rifle());
+            Objective(24f, 29f);
+            Objective(48f, 29f);
+            var request = new ChooseDeploymentZoneRequest(_player, "Choosing a Deployment Zone",
+                new List<DataBinding<RectangularZone>> { _bottom, _top }, new List<DataBinding<RectangularZone>>());
+
+            async Task<DataBinding<RectangularZone>> Pick(FDG.Ai.Tactician.ESetupFacet off)
+            {
+                var registry = FDG.Ai.Tactician.TacticianResolverRegistryFactory.Build(_tableState, _player,
+                    new FDG.Ai.Tactician.TacticianOptions
+                    {
+                        Seed = 1,
+                        Search = new FDG.Ai.Tactician.Search.UctOptions { SetupOff = off },
+                    });
+                return await registry.ResolveRequest<ChooseDeploymentZoneRequest, DataBinding<RectangularZone>>(request);
+            }
+
+            Assert.That(await Pick(FDG.Ai.Tactician.ESetupFacet.None), Is.SameAs(_top));
+            Assert.That(await Pick(FDG.Ai.Tactician.ESetupFacet.SideChoice), Is.SameAs(_bottom));
+        }
+
         // --- fixtures ---
 
         private Task<DataBinding<RectangularZone>> Choose(params DataBinding<RectangularZone>[] offered)

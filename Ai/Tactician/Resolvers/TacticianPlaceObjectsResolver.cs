@@ -39,7 +39,7 @@ namespace FDG.Ai.Tactician.Resolvers
             _terrainSnapshot ??= TacticalAnalysis.TerrainOf(_tableState);
         private readonly RuleEvaluator _evaluator;
 
-        // #501: setup facets a bench has switched off (ESetupFacet.Cover / Hide are read here).
+        // #501: setup facets a bench has switched off (ESetupFacet.Cover / Hide / LaneSpeed are read here).
         private readonly ESetupFacet _setupOff;
 
         public TacticianPlaceObjectsResolver(ITableState tableState, RuleEvaluator? evaluator = null,
@@ -106,7 +106,7 @@ namespace FDG.Ai.Tactician.Resolvers
 
             // The caller clamps into the zone and spiral-searches for a clear block, so a raw aim
             // (the objective's X, our chosen depth) is safe even when the objective is off-zone.
-            Position lane = ClearestRouteLane(new Position(aim.Position.x, z), aim.Position, bounds);
+            Position lane = ClearestRouteLane(new Position(aim.Position.x, z), aim.Position, bounds, request);
             Position spot = CoverSpotNear(lane, aim.Position, request, bounds, maxRadius, gridWidth, gridHeight);
             return HiddenSpotNear(spot, lane, aim.Position, request, bounds, facing, maxRadius, gridWidth, gridHeight);
         }
@@ -380,26 +380,30 @@ namespace FDG.Ai.Tactician.Resolvers
         /// means. Probes only run when there is impassible terrain to trip over.
         /// </para>
         /// </summary>
-        private Position ClearestRouteLane(Position preferred, Position aim, ZoneBounds bounds)
+        private Position ClearestRouteLane(Position preferred, Position aim, ZoneBounds bounds,
+            PlaceObjectsRequest<T> request)
         {
             var terrain = _tableState.Terrain.Objects
                 .Where(t => t.TerrainType.HasFlag(ETerrainType.Impassible)).ToList();
             if (terrain.Count == 0) return preferred;
 
             TerrainGrid? grid = null;
-            float Detour(Position from)
+            float RouteLength(Position from)
             {
                 grid ??= TerrainGridCache.Get(terrain, LaneProbeRadiusInches);
                 List<Position>? route = GridPathfinder.FindPath(grid, terrain, from, aim,
                     LaneProbeRadiusInches);
-                if (route == null) return float.PositiveInfinity; // no lane at all
-                return RouteMetrics.Length(route) - Dist(from, aim);
+                return route == null ? float.PositiveInfinity : RouteMetrics.Length(route); // null: no lane at all
             }
 
-            float bestDetour = Detour(preferred);
-            if (bestDetour <= LaneDetourToleranceInches) return preferred;
+            bool bySpeed = !_setupOff.HasFlag(ESetupFacet.LaneSpeed);
+            float tolerance = bySpeed ? LaneToleranceFor(request) : LaneDetourToleranceInches;
+            float preferredRoute = RouteLength(preferred);
+            if (preferredRoute - Dist(preferred, aim) <= tolerance) return preferred;
 
             Position best = preferred;
+            float bestRoute = preferredRoute;
+            float bestDetour = preferredRoute - Dist(preferred, aim);
             for (int step = 1; step <= LaneProbeCount; step++)
             {
                 foreach (float sign in new[] { 1f, -1f })
@@ -407,7 +411,18 @@ namespace FDG.Ai.Tactician.Resolvers
                     float x = Math.Clamp(preferred.x + sign * step * LaneProbeStepInches,
                         bounds.Left, bounds.Right);
                     var probe = new Position(x, preferred.z);
-                    float detour = Detour(probe);
+                    float route = RouteLength(probe);
+                    if (bySpeed)
+                    {
+                        // #501 facet 7: the lane that leaves the shortest walk. The route is measured from
+                        // the probe, so the ground a sideways lane adds counts against it; a tie keeps the
+                        // lane nearer the preferred one.
+                        if (route < bestRoute - LaneRouteTieInches) { bestRoute = route; best = probe; }
+                        continue;
+                    }
+                    // Before facet 7 (a bench switch only): the nearest lane whose detour, measured against
+                    // the straight line from the probe itself, is within the fixed tolerance.
+                    float detour = route - Dist(probe, aim);
                     if (detour < bestDetour)
                     {
                         bestDetour = detour;
@@ -417,6 +432,26 @@ namespace FDG.Ai.Tactician.Resolvers
                 }
             }
             return best;
+        }
+
+        // #501 facet 7: the standard Advance the fixed 4" tolerance was set for, and how much shorter a
+        // probe's walk must be before it replaces a nearer lane.
+        private const float StandardAdvanceInches = 6f;
+        private const float LaneRouteTieInches = 0.25f;
+
+        /// <summary>
+        /// The detour a unit accepts before it looks for another lane, scaled to its own Advance (#501 facet
+        /// 7): 4" is two thirds of a standard move, and a Slow unit (4") gives up on its lane at the same
+        /// two thirds of ITS move, since the same detour costs it more of a round. A quicker unit keeps the
+        /// standard tolerance - it was never the unit that lost a turn behind a wall.
+        /// </summary>
+        private float LaneToleranceFor(PlaceObjectsRequest<T> request)
+        {
+            DataBinding<UnitData>? unit = OwningUnit(request);
+            if (unit == null) return LaneDetourToleranceInches;
+            float advance = TacticalAnalysis.AdvanceDistance(unit.GetValue(), _evaluator, Terrain);
+            if (advance <= 0f || advance >= StandardAdvanceInches) return LaneDetourToleranceInches;
+            return LaneDetourToleranceInches * advance / StandardAdvanceInches;
         }
 
         private static float Dist(Position a, Position b)

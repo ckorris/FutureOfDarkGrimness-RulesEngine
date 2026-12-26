@@ -16,6 +16,8 @@ namespace FDG.Ai.Tactician
         Hide = 1 << 2,
         /// <summary>Objective markers stay out of Dangerous terrain (facet 6).</summary>
         ObjectiveTerrain = 1 << 3,
+        /// <summary>Deployment lanes are judged by the walk they leave and by the unit's own speed (facet 7).</summary>
+        LaneSpeed = 1 << 4,
     }
 
     /// <summary>Which setup facets play, as opposed to existing only for a bench.</summary>

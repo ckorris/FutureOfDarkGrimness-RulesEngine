@@ -39,7 +39,7 @@ namespace FDG.Ai.Tactician.Resolvers
             _terrainSnapshot ??= TacticalAnalysis.TerrainOf(_tableState);
         private readonly RuleEvaluator _evaluator;
 
-        // #501: setup facets a bench has switched off (ESetupFacet.Cover / Hide / LaneSpeed are read here).
+        // #501: setup facets a bench has switched off (ESetupFacet.Cover / Hide / LaneSpeed / MatchupLane are read here).
         private readonly ESetupFacet _setupOff;
 
         public TacticianPlaceObjectsResolver(ITableState tableState, RuleEvaluator? evaluator = null,
@@ -90,7 +90,7 @@ namespace FDG.Ai.Tactician.Resolvers
             // 18" of lateral offset); when some lane clearly beats the round-robin spread, take
             // it - the Deadly platform drifts opposite their Tough units, the gauss line opposite
             // the horde. With nothing deployed yet (or no clear signal) the spread stands.
-            if (deploymentShaped)
+            if (deploymentShaped && !_setupOff.HasFlag(ESetupFacet.MatchupLane))
             {
                 IObjective? counter = BestMatchupLane(request, objectives, out float edge);
                 if (counter != null && edge > MatchupLaneEdgeThreshold) aim = counter;

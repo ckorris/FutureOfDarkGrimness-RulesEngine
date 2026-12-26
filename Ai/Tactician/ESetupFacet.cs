@@ -18,6 +18,9 @@ namespace FDG.Ai.Tactician
         ObjectiveTerrain = 1 << 3,
         /// <summary>Deployment lanes are judged by the walk they leave and by the unit's own speed (facet 7).</summary>
         LaneSpeed = 1 << 4,
+        /// <summary>Matchup-weighted lane choice at deployment (#191 A5-9). Predates #501 and plays; the flag exists
+        /// so a bench can measure what it is worth (facet 4).</summary>
+        MatchupLane = 1 << 5,
     }
 
     /// <summary>Which setup facets play, as opposed to existing only for a bench.</summary>

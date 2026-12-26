@@ -60,6 +60,32 @@ namespace FDG.Tests
                 }
         }
 
+        // #501 facet 6: the first marker's target is the band centre; a mire sitting there pushes it out.
+        [Test]
+        public async Task Marker_IsNotPlacedInsideDangerousTerrain()
+        {
+            MakeArmy(Blade());
+            var mire = new TerrainData(ETerrainType.Difficult | ETerrainType.Dangerous,
+                new RectangularZone(18f, 30f, 20f, 28f));
+            _store.Create(mire);
+
+            List<Position> placed = await PlaceMarkers(1);
+
+            Assert.That(mire.Shape.IsPointWithinZone(new Float2(placed[0].x, placed[0].z)), Is.False);
+            Assert.That(placed[0].x, Is.InRange(17f, 31f), "the nearest spot outside it, not somewhere else entirely");
+        }
+
+        [Test]
+        public async Task Marker_StillPlaces_WhenTheWholeBandIsDangerous()
+        {
+            MakeArmy(Blade());
+            _store.Create(new TerrainData(ETerrainType.Dangerous, new RectangularZone(-1f, 49f, 17f, 31f)));
+
+            List<Position> placed = await PlaceMarkers(1);
+
+            Assert.That(placed, Has.Count.EqualTo(1));
+        }
+
         // --- fixtures ---
 
         // Place markers one at a time, committing each to the store like PlaceObjectivesStage does,

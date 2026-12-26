@@ -12,7 +12,8 @@ namespace FDG.Ai.Tactician.Resolvers
     /// covers them all), a fast or melee army wants them wide (mobility wins the races). Z keeps
     /// the solo bot's balancing idea (reflect the existing centroid through the band centre) but
     /// deterministic - no jitter, no RNG. Legality via the stage's own ObjectivePlacementValidator,
-    /// walking a 1" grid sorted by distance to the target exactly like solo.
+    /// walking a 1" grid sorted by distance to the target exactly like solo - except that a spot inside
+    /// Dangerous terrain is taken only when the band offers nothing else (#501 facet 6).
     /// </summary>
     public class TacticianPlaceObjectiveResolver : IStageResolver<PlaceObjectiveRequest, Position>
     {
@@ -45,12 +46,22 @@ namespace FDG.Ai.Tactician.Resolvers
                     candidates.Add(new Position(x, z));
             candidates.Sort((a, b) => DistSq(a, target).CompareTo(DistSq(b, target)));
 
+            // #501 facet 6: a marker inside Dangerous terrain makes whoever holds it test every activation
+            // (#446). The nearest legal spot OUTSIDE such a piece wins; a legal spot inside one is only the
+            // fallback for a band with nothing else.
+            var dangerous = _tableState.Terrain.Objects
+                .Where(t => t.TerrainType.HasFlag(ETerrainType.Dangerous))
+                .ToList();
+            Position? inDangerous = null;
             foreach (Position c in candidates)
             {
                 if (ObjectivePlacementValidator.Check(c, band, request.MinSeparationInches,
-                        existing, impassable) == ObjectivePlacementValidity.Valid)
-                    return Task.FromResult(c);
+                        existing, impassable) != ObjectivePlacementValidity.Valid) continue;
+                var point = new Float2(c.x, c.z);
+                if (!dangerous.Any(t => t.Shape.IsPointWithinZone(point))) return Task.FromResult(c);
+                inDangerous ??= c;
             }
+            if (inDangerous != null) return Task.FromResult(inDangerous.Value);
 
             throw new InvalidOperationException(
                 "Tactician could not find a legal objective placement. Terrain/marker layout has no valid spots in the legal band.");

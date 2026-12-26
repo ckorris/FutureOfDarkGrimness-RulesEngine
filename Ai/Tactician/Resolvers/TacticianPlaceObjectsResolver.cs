@@ -2,6 +2,7 @@ using FDG.Ai.Resolvers;
 using FDG.Data;
 using FDG.Rules.Dispatch;
 using FDG.StageResolution.Requests;
+using FDG.Stages;
 using FDG.Utilities;
 
 namespace FDG.Ai.Tactician.Resolvers
@@ -101,7 +102,156 @@ namespace FDG.Ai.Tactician.Resolvers
             // The caller clamps into the zone and spiral-searches for a clear block, so a raw aim
             // (the objective's X, our chosen depth) is safe even when the objective is off-zone.
             Position lane = ClearestRouteLane(new Position(aim.Position.x, z), aim.Position, bounds);
-            return CoverSpotNear(lane, aim.Position, request, bounds, maxRadius, gridWidth, gridHeight);
+            Position spot = CoverSpotNear(lane, aim.Position, request, bounds, maxRadius, gridWidth, gridHeight);
+            return HiddenSpotNear(spot, lane, aim.Position, request, bounds, facing, maxRadius, gridWidth, gridHeight);
+        }
+
+        // #501 facet 3 (Chris, 2026-12-25: "under proper cover, you control when you come out and shoot.
+        // You have four rounds at that point to get the objective. You can afford to be a little safe as a
+        // shooter and give your opponent a chance to expose some units"). How far off its lane a shooter
+        // goes to deploy out of sight, the search step, the detour to its marker it accepts for it, and
+        // the exchange rate: this many inches off the lane cost as much as one enemy gun unit seeing it.
+        private const float HideLateralReachInches = 12f;
+        private const float HideSampleStepInches = 1.5f;
+        private const float HideDetourToleranceInches = 8f;
+        private const float HideInchesPerWatcher = 24f;
+        // A watched spot in cover is this much less bad than a watched spot in the open.
+        private const float WatchedInCoverFactor = 0.5f;
+        // A spot must beat the default by this much exposure to move the unit.
+        private const float HideMinGain = 0.1f;
+        // Enemy guns not yet on the table are stood along their forward edge, this far apart.
+        private const float EdgeWatcherStepInches = 6f;
+
+        private readonly record struct Watcher(Position At, float Reach, float Weight);
+
+        /// <summary>
+        /// The deployment spot for a shooter that enemy guns cannot see in round 1, or
+        /// <paramref name="fallback"/> (the lane / cover spot) when hiding gains nothing (#501 facet 3).
+        /// <para>
+        /// Watchers are the enemy gun units already on the table (each at its centroid, reaching its
+        /// advance plus longest range) and, while the enemy still has guns to deploy, points along
+        /// their forward edge that together count as one more. A spot's exposure is the weight of the
+        /// watchers in reach with a sight line to the block; cover halves it. The spot with the least
+        /// exposure plus distance off the lane wins, provided a model can still walk from it to the
+        /// marker without a long detour. Only sight-blocking terrain can change the answer, so a table
+        /// without any returns the fallback at once. Units without a 12"+ gun keep the fallback: they
+        /// have to cross the table whatever they do.
+        /// </para>
+        /// </summary>
+        private Position HiddenSpotNear(Position fallback, Position lane, Position aim,
+            PlaceObjectsRequest<T> request, ZoneBounds bounds, Float2 facing,
+            float maxRadius, float gridWidth, float gridHeight)
+        {
+            if (MaxWeaponRange(request) < CoverShooterRangeInches) return fallback;
+            if (!Terrain.Any(t => t.TerrainType.HasFlag(ETerrainType.Blocking))) return fallback;
+            DataBinding<UnitData>? us = OwningUnit(request);
+            if (us == null) return fallback;
+            List<Watcher> watchers = Watchers(request, us, facing);
+            if (watchers.Count == 0) return fallback;
+
+            bool ignoresDangerous = IgnoresDangerousTerrain(request);
+            var cover = new List<ITerrain>();
+            var hazards = new List<ITerrain>();
+            foreach (ITerrain piece in Terrain)
+            {
+                ETerrainType type = piece.TerrainType;
+                if (type.HasFlag(ETerrainType.Impassible)
+                    || (!ignoresDangerous && type.HasFlag(ETerrainType.Dangerous))) hazards.Add(piece);
+                else if (type.HasFlag(ETerrainType.Cover)) cover.Add(piece);
+            }
+
+            float Cost(Position at)
+            {
+                float exposure = Exposure(at, gridWidth, watchers);
+                if (exposure > 0f && FootprintInCover(at.x, at.z, gridWidth, gridHeight, cover, hazards))
+                    exposure *= WatchedInCoverFactor;
+                return exposure + MathF.Sqrt(DistSq(at, lane)) / HideInchesPerWatcher;
+            }
+
+            float fallbackCost = Cost(fallback);
+            if (fallbackCost - MathF.Sqrt(DistSq(fallback, lane)) / HideInchesPerWatcher <= 0f)
+                return fallback; // nobody sees it as it is
+
+            float xMin = Math.Max(bounds.Left + maxRadius + gridWidth / 2f, lane.x - HideLateralReachInches);
+            float xMax = Math.Min(bounds.Right - maxRadius - gridWidth / 2f, lane.x + HideLateralReachInches);
+            float zMin = bounds.Bottom + maxRadius + gridHeight / 2f;
+            float zMax = bounds.Top - maxRadius - gridHeight / 2f;
+
+            var better = new List<(float Cost, Position At)>();
+            for (float x = xMin; x <= xMax; x += HideSampleStepInches)
+                for (float z = zMin; z <= zMax; z += HideSampleStepInches)
+                {
+                    var at = new Position(x, z);
+                    if (!FootprintClear(x, z, gridWidth, gridHeight, hazards)) continue;
+                    float cost = Cost(at);
+                    if (cost < fallbackCost - HideMinGain) better.Add((cost, at));
+                }
+            // Stable order: cost, then the sweep order the loop produced.
+            foreach ((float _, Position at) in better.OrderBy(c => c.Cost))
+                if (RouteIsOpen(at, aim, HideDetourToleranceInches)) return at;
+            return fallback;
+        }
+
+        // Who could shoot a spot in round 1: deployed enemy gun units, and - while they still have guns
+        // to place - their forward edge, which is where those guns will stand.
+        private List<Watcher> Watchers(PlaceObjectsRequest<T> request, DataBinding<UnitData> us, Float2 facing)
+        {
+            var watchers = new List<Watcher>();
+            float undeployedReach = 0f;
+            foreach (DataBinding<UnitData> enemy in DeploymentMatchup.EnemyBindings(_tableState, request.TargetPlayerID))
+            {
+                UnitData unit = enemy.GetValue();
+                float range = TacticalAnalysis.MaxWeaponRange(unit, us.GetValue(), _evaluator);
+                if (range <= 0f) continue;
+                float reach = range + TacticalAnalysis.AdvanceDistance(unit, _evaluator, Terrain);
+                if (unit.GetIsOnBattlefield()) watchers.Add(new Watcher(Centroid(unit), reach, 1f));
+                else if (!unit.Tokens.HasToken(Rules.Foundation.TokenType.EmbarkedIn))
+                    undeployedReach = Math.Max(undeployedReach, reach);
+            }
+            if (undeployedReach > 0f)
+            {
+                float edgeZ = facing.Y >= 0f
+                    ? GameWideConstants.DEFAULT_TABLE_HEIGHT_INCHES - GameWideConstants.DEPLOYMENT_DISTANCE_INCHES
+                    : GameWideConstants.DEPLOYMENT_DISTANCE_INCHES;
+                var edge = new List<Position>();
+                for (float x = EdgeWatcherStepInches / 2f; x < GameWideConstants.DEFAULT_TABLE_WIDTH_INCHES;
+                     x += EdgeWatcherStepInches)
+                    edge.Add(new Position(x, edgeZ));
+                foreach (Position at in edge) watchers.Add(new Watcher(at, undeployedReach, 1f / edge.Count));
+            }
+            return watchers;
+        }
+
+        // The weight of the watchers in reach that can see the block (its centre or either end).
+        private float Exposure(Position at, float gridWidth, List<Watcher> watchers)
+        {
+            float exposure = 0f;
+            foreach (Watcher watcher in watchers)
+            {
+                if (DistSq(watcher.At, at) > watcher.Reach * watcher.Reach) continue;
+                for (int i = -1; i <= 1; i++)
+                {
+                    var point = new Position(at.x + i * gridWidth / 2f, at.z);
+                    if (!LineOfSightUtilities.HasLineOfSight(watcher.At, point, Terrain)) continue;
+                    exposure += watcher.Weight;
+                    break;
+                }
+            }
+            return exposure;
+        }
+
+        // No part of the block's footprint on Impassible or (for a unit that tests) Dangerous ground.
+        private static bool FootprintClear(float cx, float cz, float gridWidth, float gridHeight,
+            List<ITerrain> hazards)
+        {
+            for (int ix = -1; ix <= 1; ix++)
+                for (int iz = -1; iz <= 1; iz++)
+                {
+                    var point = new Float2(cx + ix * gridWidth / 2f, cz + iz * gridHeight / 2f);
+                    foreach (ITerrain piece in hazards)
+                        if (piece.Shape.IsPointWithinZone(point)) return false;
+                }
+            return true;
         }
 
         // #501 facet 2: how far off its lane a deploying unit steps to stand in cover. Sideways for
@@ -192,14 +342,14 @@ namespace FDG.Ai.Tactician.Resolvers
         }
 
         // Whether one model base can walk from the spot to the aim within the lane detour tolerance.
-        private bool RouteIsOpen(Position from, Position aim)
+        private bool RouteIsOpen(Position from, Position aim, float tolerance = LaneDetourToleranceInches)
         {
             var terrain = _tableState.Terrain.Objects
                 .Where(t => t.TerrainType.HasFlag(ETerrainType.Impassible)).ToList();
             if (terrain.Count == 0) return true;
             List<Position>? route = GridPathfinder.FindPath(
                 TerrainGridCache.Get(terrain, LaneProbeRadiusInches), terrain, from, aim, LaneProbeRadiusInches);
-            return route != null && RouteMetrics.Length(route) - Dist(from, aim) <= LaneDetourToleranceInches;
+            return route != null && RouteMetrics.Length(route) - Dist(from, aim) <= tolerance;
         }
 
         // #264 issue 8a: how much detour to the aim a lane may carry before it counts as walled off,

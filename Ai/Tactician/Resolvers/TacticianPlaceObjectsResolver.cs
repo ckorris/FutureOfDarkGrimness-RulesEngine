@@ -39,9 +39,14 @@ namespace FDG.Ai.Tactician.Resolvers
             _terrainSnapshot ??= TacticalAnalysis.TerrainOf(_tableState);
         private readonly RuleEvaluator _evaluator;
 
-        public TacticianPlaceObjectsResolver(ITableState tableState, RuleEvaluator? evaluator = null)
+        // #501: setup facets a bench has switched off (ESetupFacet.Cover / Hide are read here).
+        private readonly ESetupFacet _setupOff;
+
+        public TacticianPlaceObjectsResolver(ITableState tableState, RuleEvaluator? evaluator = null,
+            ESetupFacet setupOff = ESetupFacet.None)
             : base(tableState)
         {
+            _setupOff = setupOff;
             _tableState = tableState;
             _evaluator = evaluator ?? new RuleEvaluator(new ProbabilisticDiceRoller());
         }
@@ -142,6 +147,7 @@ namespace FDG.Ai.Tactician.Resolvers
             PlaceObjectsRequest<T> request, ZoneBounds bounds, Float2 facing,
             float maxRadius, float gridWidth, float gridHeight)
         {
+            if (_setupOff.HasFlag(ESetupFacet.Hide)) return fallback;
             if (MaxWeaponRange(request) < CoverShooterRangeInches) return fallback;
             if (!Terrain.Any(t => t.TerrainType.HasFlag(ETerrainType.Blocking))) return fallback;
             DataBinding<UnitData>? us = OwningUnit(request);
@@ -277,6 +283,7 @@ namespace FDG.Ai.Tactician.Resolvers
         private Position CoverSpotNear(Position lane, Position aim, PlaceObjectsRequest<T> request,
             ZoneBounds bounds, float maxRadius, float gridWidth, float gridHeight)
         {
+            if (_setupOff.HasFlag(ESetupFacet.Cover)) return lane;
             bool shooter = MaxWeaponRange(request) >= CoverShooterRangeInches;
             bool ignoresDangerous = IgnoresDangerousTerrain(request);
             var cover = new List<ITerrain>();

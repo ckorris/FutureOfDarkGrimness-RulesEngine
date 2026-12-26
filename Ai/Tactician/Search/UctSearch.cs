@@ -535,6 +535,10 @@ namespace FDG.Ai.Tactician.Search
         /// <summary>#191 Phase D: a halved move searches back up toward the obstacle (<see cref="MovementPlanner.RefineLadder"/>). Off = shipped.</summary>
         public bool RefineLadder { get; init; }
 
+        /// <summary>#501 measurement switch (bench --setup-off): the game-setup facets this player does NOT use, so one
+        /// binary can play new setup against old on the same seeds. Never set in play.</summary>
+        public ESetupFacet SetupOff { get; init; }
+
         public int BudgetMsFor(int rootUnits) =>
             Math.Clamp(BaseBudgetMs + BudgetMsPerRootUnit * Math.Max(0, rootUnits), BaseBudgetMs, MaxBudgetMs);
 

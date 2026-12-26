@@ -87,6 +87,21 @@ namespace FDG.Tests
             Assert.That(placed.Average(p => p.Position.x), Is.EqualTo(30f).Within(2.5f));
         }
 
+        // The bench switch (ESetupFacet): with hiding off the shooter deploys as it did before facet 3.
+        [Test]
+        public async Task HidingSwitchedOff_ShooterKeepsItsLane()
+        {
+            EnemyUnit(Cannon(), new Position(30f, 40f));
+            var resolver = new TacticianPlaceObjectsResolver<ModelData>(_tableState,
+                setupOff: FDG.Ai.Tactician.ESetupFacet.Hide);
+            var reply = await resolver.Resolve(new PlaceObjectsRequest<ModelData>(_player,
+                TacticianPlaceObjectsResolver<ModelData>.DeploymentTaskName,
+                new RectangularZone(left: 0f, right: 48f, bottom: 0f, top: 12f), MakeModels(4, Rifle())));
+            var placed = ((Selected<List<PlacedObjectEntry<ModelData>>>)reply).Value;
+
+            Assert.That(placed.Average(p => p.Position.x), Is.EqualTo(30f).Within(2.5f));
+        }
+
         // --- fixtures ---
 
         private int SeenFrom(Position watcher, List<PlacedObjectEntry<ModelData>> placed) =>

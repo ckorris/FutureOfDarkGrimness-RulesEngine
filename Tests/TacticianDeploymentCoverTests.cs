@@ -105,6 +105,21 @@ namespace FDG.Tests
             Assert.That(placed.Average(p => p.Position.z), Is.GreaterThanOrEqualTo(9f), "melee crowds the forward edge");
         }
 
+        // The bench switch (ESetupFacet): with cover off the unit deploys as it did before facet 2.
+        [Test]
+        public async Task CoverSwitchedOff_ShooterKeepsItsLane()
+        {
+            TerrainData woods = Terrain(ETerrainType.Cover | ETerrainType.Difficult, 33f, 39f, 2f, 10f);
+            var resolver = new TacticianPlaceObjectsResolver<ModelData>(_tableState,
+                setupOff: FDG.Ai.Tactician.ESetupFacet.Cover);
+            var reply = await resolver.Resolve(new PlaceObjectsRequest<ModelData>(_player,
+                TacticianPlaceObjectsResolver<ModelData>.DeploymentTaskName,
+                new RectangularZone(left: 0f, right: 48f, bottom: 0f, top: 12f), MakeModels(4, Rifle())));
+            var placed = ((Selected<List<PlacedObjectEntry<ModelData>>>)reply).Value;
+
+            Assert.That(ModelsIn(woods, placed), Is.EqualTo(0));
+        }
+
         // --- fixtures ---
 
         private TerrainData Terrain(ETerrainType type, float left, float right, float bottom, float top)

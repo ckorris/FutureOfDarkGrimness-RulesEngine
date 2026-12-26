@@ -25,9 +25,13 @@ namespace FDG.Ai.Tactician.Resolvers
 
         private readonly ITableState _tableState;
 
-        public TacticianPlaceObjectiveResolver(ITableState tableState)
+        // #501 facet 6; false only when a bench switches it off (ESetupFacet.ObjectiveTerrain).
+        private readonly bool _avoidDangerousTerrain;
+
+        public TacticianPlaceObjectiveResolver(ITableState tableState, bool avoidDangerousTerrain = true)
         {
             _tableState = tableState;
+            _avoidDangerousTerrain = avoidDangerousTerrain;
         }
 
         public Task<Position> Resolve(PlaceObjectiveRequest request)
@@ -58,7 +62,8 @@ namespace FDG.Ai.Tactician.Resolvers
                 if (ObjectivePlacementValidator.Check(c, band, request.MinSeparationInches,
                         existing, impassable) != ObjectivePlacementValidity.Valid) continue;
                 var point = new Float2(c.x, c.z);
-                if (!dangerous.Any(t => t.Shape.IsPointWithinZone(point))) return Task.FromResult(c);
+                if (!_avoidDangerousTerrain || !dangerous.Any(t => t.Shape.IsPointWithinZone(point)))
+                    return Task.FromResult(c);
                 inDangerous ??= c;
             }
             if (inDangerous != null) return Task.FromResult(inDangerous.Value);

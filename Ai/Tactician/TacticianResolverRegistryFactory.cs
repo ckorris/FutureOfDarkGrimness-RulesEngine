@@ -91,18 +91,23 @@ namespace FDG.Ai.Tactician
             // marker-aware (the last model on a held/contested marker dies last).
             registry.RegisterResolver(new Resolvers.TacticianAssignWoundsResolver(tableState));
 
+            // #501: the setup facets a bench has switched off for this player (none in play).
+            ESetupFacet setupOff = options.Search?.SetupOff ?? ESetupFacet.None;
+
             // A4b: objective-aware deployment. The subclass IS the solo resolver for every
             // non-deployment placement (disembark, spillout, ambush, reposition).
             registry.RegisterResolver<PlaceObjectsRequest<ModelData>,
                 CancellableResult<List<PlacedObjectEntry<ModelData>>>>(
-                new Resolvers.TacticianPlaceObjectsResolver<ModelData>(tableState, evaluator));
+                new Resolvers.TacticianPlaceObjectsResolver<ModelData>(tableState, evaluator, setupOff));
 
             // A4b-2: objective placement by army profile (firebase armies cluster the markers,
             // mobile/melee armies spread them; zones are chosen after objectives, so no side bias).
-            registry.RegisterResolver(new Resolvers.TacticianPlaceObjectiveResolver(tableState));
+            registry.RegisterResolver(new Resolvers.TacticianPlaceObjectiveResolver(tableState,
+                avoidDangerousTerrain: !setupOff.HasFlag(ESetupFacet.ObjectiveTerrain)));
 
             // #501 facet 1: side choice by objective routes, zone ground and cover (solo takes the first zone).
-            registry.RegisterResolver(new Resolvers.TacticianChooseDeploymentZoneResolver(tableState));
+            if (!setupOff.HasFlag(ESetupFacet.SideChoice))
+                registry.RegisterResolver(new Resolvers.TacticianChooseDeploymentZoneResolver(tableState));
 
             // A5: casting. Cast is taken at Choose Action whenever a positive-value spell x target
             // exists (layered - it costs the activation nothing; the spell picker itself is its own

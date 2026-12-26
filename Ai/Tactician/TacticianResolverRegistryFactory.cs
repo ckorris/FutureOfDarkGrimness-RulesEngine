@@ -101,6 +101,9 @@ namespace FDG.Ai.Tactician
             // mobile/melee armies spread them; zones are chosen after objectives, so no side bias).
             registry.RegisterResolver(new Resolvers.TacticianPlaceObjectiveResolver(tableState));
 
+            // #501 facet 1: side choice by objective routes, zone ground and cover (solo takes the first zone).
+            registry.RegisterResolver(new Resolvers.TacticianChooseDeploymentZoneResolver(tableState));
+
             // A5: casting. Cast is taken at Choose Action whenever a positive-value spell x target
             // exists (layered - it costs the activation nothing; the spell picker itself is its own
             // request type since #244, answered below); target picks maximize value and never cancel
